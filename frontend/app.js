@@ -1,0 +1,425 @@
+// Dashboard drag and drop. Tanpa framework, tanpa build step.
+const COLS = 12;
+const ROW = 90;
+const GAP = 12;
+
+const $ = (sel, el = document) => el.querySelector(sel);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const newId = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+
+const app = { store: null, devices: new Map(), layout: [], editing: false, history: new Map() };
+const grid = $("#grid");
+
+const TYPE_INFO = {
+  switch: { label: "Saklar", kinds: ["switch", "dimmer"], w: 3, h: 2 },
+  dimmer: { label: "Dimmer", kinds: ["dimmer"], w: 4, h: 2 },
+  sensor: { label: "Sensor", kinds: ["sensor"], w: 3, h: 2 },
+  chart: { label: "Grafik", kinds: ["sensor", "dimmer"], w: 6, h: 3 },
+  label: { label: "Judul", kinds: [], w: 6, h: 1 },
+};
+
+// ---------- Geometri grid ----------
+function colWidth() { return (grid.clientWidth - GAP * (COLS - 1)) / COLS; }
+function cellToPx(item) {
+  const cw = colWidth();
+  return { left: item.x * (cw + GAP), top: item.y * (ROW + GAP), width: item.w * cw + (item.w - 1) * GAP, height: item.h * ROW + (item.h - 1) * GAP };
+}
+function pxToCell(left, top) {
+  const cw = colWidth();
+  return { x: Math.round(left / (cw + GAP)), y: Math.max(0, Math.round(top / (ROW + GAP))) };
+}
+const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+// Kartu yang dipindah tetap di tempatnya; kartu lain yang bertabrakan didorong ke bawah.
+function resolveCollisions(moved) {
+  const others = app.layout.filter((i) => i !== moved).sort((a, b) => a.y - b.y || a.x - b.x);
+  const placed = moved ? [moved] : [];
+  for (const item of others) {
+    while (placed.some((p) => overlaps(p, item))) item.y++;
+    placed.push(item);
+  }
+}
+function clampItem(item) {
+  item.w = Math.max(1, Math.min(COLS, item.w));
+  item.h = Math.max(1, Math.min(8, item.h));
+  item.x = Math.max(0, Math.min(COLS - item.w, item.x));
+  item.y = Math.max(0, item.y);
+}
+
+// ---------- Render ----------
+function render() {
+  grid.classList.toggle("editing", app.editing);
+  grid.innerHTML = "";
+  for (const item of app.layout) grid.appendChild(renderCard(item));
+  const rows = app.layout.reduce((m, i) => Math.max(m, i.y + i.h), 0) + (app.editing ? 3 : 0);
+  grid.style.height = Math.max(rows * (ROW + GAP), 400) + "px";
+  $("#empty").classList.toggle("hidden", app.layout.length > 0);
+}
+
+function renderCard(item) {
+  const el = document.createElement("div");
+  el.className = "card " + item.type;
+  el.dataset.id = item.id;
+  Object.entries(cellToPx(item)).forEach(([k, v]) => (el.style[k] = v + "px"));
+  const dev = app.devices.get(item.deviceId);
+  const title = item.type === "label" ? "" : esc(item.title || dev?.name || "Perangkat");
+  el.innerHTML = `
+    <div class="title"><span>${title}</span>
+      <span class="tools"><button class="tool" data-act="edit" title="Ubah">✏️</button><button class="tool" data-act="del" title="Hapus">🗑️</button></span>
+    </div>
+    <div class="body">${renderBody(item, dev)}</div>
+    <div class="resize"></div>`;
+  return el;
+}
+
+function renderBody(item, dev) {
+  if (item.type === "label") return esc(item.title || "Judul");
+  if (!dev) return `<div class="missing">Perangkat belum dipilih atau sudah dihapus</div>`;
+  const s = dev.state || {};
+  switch (item.type) {
+    case "switch":
+      return `<span class="big">${s.on ? "Nyala" : "Mati"}</span><button class="toggle ${s.on ? "on" : ""}" data-act="toggle"></button>`;
+    case "dimmer":
+      return `<div class="dim-wrap"><div><span class="big">${s.level ?? 0}</span><span class="unit">%</span></div>
+        <input type="range" min="0" max="100" value="${s.level ?? 0}" data-act="level" /></div>`;
+    case "sensor": {
+      const v = typeof s.value === "number" ? s.value.toFixed(1) : esc(s.value ?? "–");
+      return `<span class="big">${v}</span><span class="unit">${esc(s.unit || dev.config?.unit || "")}</span>`;
+    }
+    case "chart":
+      return renderChart(dev);
+  }
+  return "";
+}
+
+function renderChart(dev) {
+  const pts = (app.history.get(dev.id) || [])
+    .map((h) => (dev.kind === "dimmer" ? h.value.level : h.value.value))
+    .filter((v) => typeof v === "number");
+  if (pts.length < 2) return `<span class="hint">Menunggu data…</span>`;
+  const min = Math.min(...pts), max = Math.max(...pts), span = max - min || 1;
+  const W = 300, H = 100;
+  const d = pts.map((v, i) => `${(i / (pts.length - 1)) * W},${H - ((v - min) / span) * (H - 10) - 5}`).join(" ");
+  return `<div class="chart-wrap"><span class="chart-max">${max.toFixed(1)}</span><span class="chart-min">${min.toFixed(1)}</span>
+    <svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+    <polyline points="${d}" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg></div>`;
+}
+
+function refreshDevice(id) {
+  for (const item of app.layout) {
+    if (item.deviceId !== id) continue;
+    const card = grid.querySelector(`.card[data-id="${item.id}"]`);
+    if (!card) continue;
+    const body = card.querySelector(".body");
+    if (body.contains(document.activeElement) && document.activeElement.type === "range") continue;
+    body.innerHTML = renderBody(item, app.devices.get(id));
+  }
+}
+
+async function saveLayout() {
+  try { await app.store.saveLayout(app.layout); } catch (e) { alertMsg("Gagal menyimpan layout: " + e.message); }
+}
+
+// ---------- Interaksi kartu ----------
+grid.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-act]");
+  const card = e.target.closest(".card");
+  if (!btn || !card) return;
+  const item = app.layout.find((i) => i.id === card.dataset.id);
+  const act = btn.dataset.act;
+  if (act === "del") {
+    app.layout = app.layout.filter((i) => i !== item);
+    render(); saveLayout();
+  } else if (act === "edit") {
+    const res = await pickDeviceDialog(item.type, item);
+    if (res) { Object.assign(item, res); render(); saveLayout(); }
+  } else if (act === "toggle" && !app.editing) {
+    const dev = app.devices.get(item.deviceId);
+    sendCommand(dev, { on: !dev.state.on });
+  }
+});
+grid.addEventListener("change", (e) => {
+  if (e.target.dataset.act !== "level") return;
+  const item = app.layout.find((i) => i.id === e.target.closest(".card").dataset.id);
+  sendCommand(app.devices.get(item.deviceId), { level: Number(e.target.value) });
+  e.target.blur();
+});
+grid.addEventListener("input", (e) => {
+  if (e.target.dataset.act !== "level") return;
+  e.target.closest(".dim-wrap").querySelector(".big").textContent = e.target.value;
+});
+
+async function sendCommand(dev, cmd) {
+  if (!dev) return;
+  try {
+    const updated = await app.store.command(dev.id, cmd);
+    if (updated) { app.devices.set(updated.id, updated); refreshDevice(updated.id); }
+  } catch (e) { alertMsg("Perintah gagal: " + e.message); }
+}
+
+// Geser & ubah ukuran kartu (pointer events: jalan di mouse dan layar sentuh)
+grid.addEventListener("pointerdown", (e) => {
+  if (!app.editing || e.button > 0) return;
+  const card = e.target.closest(".card");
+  if (!card || e.target.closest(".tool")) return;
+  const item = app.layout.find((i) => i.id === card.dataset.id);
+  const resizing = !!e.target.closest(".resize");
+  const start = { x: e.clientX, y: e.clientY, ...cellToPx(item) };
+  const preview = document.createElement("div");
+  preview.className = "drop-preview";
+  grid.appendChild(preview);
+  card.classList.add("dragging");
+  card.setPointerCapture(e.pointerId);
+  e.preventDefault();
+
+  let target = { ...item };
+  const move = (ev) => {
+    const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
+    if (resizing) {
+      const w = Math.max(60, start.width + dx), h = Math.max(ROW, start.height + dy);
+      card.style.width = w + "px"; card.style.height = h + "px";
+      target.w = Math.round((w + GAP) / (colWidth() + GAP));
+      target.h = Math.round((h + GAP) / (ROW + GAP));
+    } else {
+      card.style.left = start.left + dx + "px"; card.style.top = start.top + dy + "px";
+      Object.assign(target, pxToCell(start.left + dx, start.top + dy));
+    }
+    clampItem(target);
+    Object.entries(cellToPx(target)).forEach(([k, v]) => (preview.style[k] = v + "px"));
+  };
+  const up = () => {
+    card.removeEventListener("pointermove", move);
+    card.removeEventListener("pointerup", up);
+    card.removeEventListener("pointercancel", up);
+    Object.assign(item, { x: target.x, y: target.y, w: target.w, h: target.h });
+    resolveCollisions(item);
+    render(); saveLayout();
+  };
+  card.addEventListener("pointermove", move);
+  card.addEventListener("pointerup", up);
+  card.addEventListener("pointercancel", up);
+});
+
+// Seret dari palet ke grid
+document.querySelectorAll(".palette-item").forEach((p) => {
+  p.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    const type = p.dataset.type, info = TYPE_INFO[type];
+    const ghost = document.createElement("div");
+    ghost.className = "ghost"; ghost.textContent = p.textContent;
+    document.body.appendChild(ghost);
+    const preview = document.createElement("div");
+    preview.className = "drop-preview hidden";
+    grid.appendChild(preview);
+    let cell = null;
+    const move = (ev) => {
+      ghost.style.left = ev.clientX + 8 + "px"; ghost.style.top = ev.clientY + 8 + "px";
+      const r = grid.getBoundingClientRect();
+      const inside = ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
+      if (!inside) { cell = null; preview.classList.add("hidden"); return; }
+      cell = { ...pxToCell(ev.clientX - r.left - 20, ev.clientY - r.top - 20), w: info.w, h: info.h };
+      clampItem(cell);
+      preview.classList.remove("hidden");
+      Object.entries(cellToPx(cell)).forEach(([k, v]) => (preview.style[k] = v + "px"));
+    };
+    const up = async () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      ghost.remove(); preview.remove();
+      if (!cell) return;
+      const res = await pickDeviceDialog(type);
+      if (!res) return;
+      const item = { id: newId(), type, ...cell, ...res };
+      app.layout.push(item);
+      resolveCollisions(item);
+      render(); saveLayout();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    move(e);
+  });
+});
+
+// ---------- Dialog ----------
+const dialog = $("#dialog");
+const dform = $("#dialog-form");
+function openDialog(html, onSubmit) {
+  return new Promise((resolve) => {
+    dform.innerHTML = html;
+    const finish = (val) => { resolve(val); dialog.close(); };
+    dform.querySelectorAll('button[value="cancel"]').forEach((b) => { b.type = "button"; b.onclick = () => finish(null); });
+    dform.onsubmit = async (e) => {
+      e.preventDefault();
+      try { const v = await onSubmit(new FormData(dform), e.submitter?.value); if (v !== undefined) finish(v); }
+      catch (err) { alertMsg(err.message); }
+    };
+    // Abaikan event close yang terlambat dari dialog sebelumnya.
+    dialog.onclose = () => { if (!dialog.open) resolve(null); };
+    dialog.showModal();
+  });
+}
+function alertMsg(msg) { console.warn(msg); const t = document.createElement("div"); t.className = "ghost"; t.style.cssText = "left:50%;bottom:20px;transform:translateX(-50%);background:var(--danger)"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 4000); }
+
+async function pickDeviceDialog(type, existing = {}) {
+  const info = TYPE_INFO[type];
+  if (type === "label") {
+    return openDialog(`<h2>Judul</h2><label>Teks</label><input name="title" required value="${esc(existing.title || "")}" autofocus />
+      <div class="footer"><button class="btn" value="cancel" formnovalidate>Batal</button><button class="btn primary" value="ok">Simpan</button></div>`,
+      (fd) => ({ title: fd.get("title") }));
+  }
+  const options = [...app.devices.values()].filter((d) => info.kinds.includes(d.kind));
+  const html = `<h2>Kartu ${info.label}</h2>
+    <label>Perangkat</label>
+    <select name="deviceId">${options.map((d) => `<option value="${d.id}" ${d.id === existing.deviceId ? "selected" : ""}>${esc(d.name)} (${d.driver})</option>`).join("")}
+      <option value="__new">+ Tambah perangkat baru…</option></select>
+    <label>Judul kartu (opsional)</label><input name="title" value="${esc(existing.title || "")}" placeholder="Pakai nama perangkat" />
+    <div class="footer"><button class="btn" value="cancel" formnovalidate>Batal</button><button class="btn primary" value="ok">Simpan</button></div>`;
+  const res = await openDialog(html, (fd) => ({ deviceId: fd.get("deviceId"), title: fd.get("title") || undefined }));
+  if (res?.deviceId === "__new") {
+    const dev = await deviceFormDialog(null, info.kinds[0]);
+    return dev ? { deviceId: dev.id, title: res.title } : null;
+  }
+  return res;
+}
+
+// Preset perangkat populer. `target` = nama topic (MQTT) atau alamat IP (HTTP).
+const PRESETS = {
+  "": { label: "Isi manual" },
+  tasmota: { label: "Tasmota (MQTT)", driver: "mqtt", ask: "Nama topic Tasmota, misal: lampu_teras",
+    fill: (t, kind) => kind === "sensor"
+      ? { state_topic: `tele/${t}/SENSOR`, value_path: "AM2301.Temperature", unit: "°C" }
+      : { command_topic: `cmnd/${t}/POWER`, state_topic: `stat/${t}/POWER`, payload_on: "ON", payload_off: "OFF" } },
+  esphome: { label: "ESPHome (MQTT)", driver: "mqtt", ask: "Format: node/id, misal: kamar/lampu",
+    fill: (t, kind) => { const [n, id] = t.split("/");
+      return kind === "sensor" ? { state_topic: `${n}/sensor/${id}/state`, unit: "" }
+        : { command_topic: `${n}/${kind === "dimmer" ? "light" : "switch"}/${id}/command`, state_topic: `${n}/${kind === "dimmer" ? "light" : "switch"}/${id}/state`, payload_on: "ON", payload_off: "OFF" }; } },
+  zigbee2mqtt: { label: "Zigbee (Zigbee2MQTT)", driver: "mqtt", ask: "Friendly name perangkat Zigbee",
+    fill: (t, kind) => kind === "sensor"
+      ? { state_topic: `zigbee2mqtt/${t}`, value_path: "temperature", unit: "°C" }
+      : { command_topic: `zigbee2mqtt/${t}/set`, state_topic: `zigbee2mqtt/${t}`, command_template: '{"state":"{{value}}"}', value_path: "state", payload_on: "ON", payload_off: "OFF" } },
+  esp32: { label: "ESP32/ESP8266 custom (MQTT)", driver: "mqtt", ask: "Prefix topic, misal: rumah/kamar/lampu",
+    fill: (t) => ({ command_topic: `${t}/set`, state_topic: `${t}/state`, payload_on: "1", payload_off: "0" }) },
+  shelly: { label: "Shelly Gen1 (HTTP)", driver: "http", ask: "Alamat IP Shelly, misal: 192.168.1.20",
+    fill: (t) => ({ command_url: `http://${t}/relay/0?turn={{value}}`, method: "GET", state_url: `http://${t}/relay/0`, value_path: "ison", payload_on: "on", payload_off: "off" }) },
+};
+
+const FIELDS = {
+  mqtt: [["command_topic", "Topic perintah"], ["state_topic", "Topic status"], ["command_template", "Template payload (opsional, pakai {{value}})"],
+    ["payload_on", "Payload ON"], ["payload_off", "Payload OFF"], ["value_path", "Path nilai di JSON (opsional, misal AM2301.Temperature)"]],
+  http: [["command_url", "URL perintah (pakai {{value}})"], ["method", "Method (GET/POST/PUT)"], ["command_body", "Body JSON (opsional, pakai {{value}})"],
+    ["state_url", "URL status (opsional, di-poll berkala)"], ["value_path", "Path nilai di JSON"], ["payload_on", "Nilai ON"], ["payload_off", "Nilai OFF"]],
+  virtual: [["min", "Nilai minimum simulasi"], ["max", "Nilai maksimum simulasi"]],
+};
+
+async function deviceFormDialog(dev, defaultKind = "switch") {
+  const d = dev || { name: "", kind: defaultKind, driver: "virtual", config: {} };
+  const fieldHtml = (driver, kind, cfg) => {
+    const list = (FIELDS[driver] || []).filter(([k]) => driver !== "virtual" || kind === "sensor");
+    const unit = kind === "sensor" ? `<label>Satuan</label><input name="cfg_unit" value="${esc(cfg.unit || "")}" placeholder="°C, %, W" />` : "";
+    return unit + list.map(([k, l]) => `<label>${esc(l)}</label><input name="cfg_${k}" value="${esc(cfg[k] ?? "")}" />`).join("");
+  };
+  const html = `<h2>${dev ? "Ubah" : "Tambah"} perangkat</h2>
+    <label>Nama</label><input name="name" required value="${esc(d.name)}" />
+    <div class="row">
+      <div><label>Jenis</label><select name="kind">${["switch", "dimmer", "sensor"].map((k) => `<option ${k === d.kind ? "selected" : ""}>${k}</option>`).join("")}</select></div>
+      <div><label>Driver</label><select name="driver">${["virtual", "mqtt", "http"].map((k) => `<option ${k === d.driver ? "selected" : ""}>${k}</option>`).join("")}</select></div>
+    </div>
+    <div class="row">
+      <div><label>Preset</label><select name="preset">${Object.entries(PRESETS).map(([k, p]) => `<option value="${k}" ${k === (d.config.preset || "") ? "selected" : ""}>${p.label}</option>`).join("")}</select></div>
+      <div><label id="ask-label">Topic / IP</label><input name="target" placeholder="lalu klik Isi otomatis" /></div>
+    </div>
+    <button class="btn small" value="fill" formnovalidate style="margin-top:8px">Isi otomatis dari preset</button>
+    <div id="fields">${fieldHtml(d.driver, d.kind, d.config)}</div>
+    <p class="note">Driver <b>virtual</b> untuk uji coba tanpa hardware. <b>mqtt</b> untuk ESP32, Tasmota, ESPHome, Zigbee2MQTT. <b>http</b> untuk Shelly atau perangkat ber-URL.
+      ${app.store.mode === "demo" ? "<br>Mode demo: perangkat MQTT/HTTP hanya disimulasikan di browser." : ""}</p>
+    <div class="footer"><button class="btn" value="cancel" formnovalidate>Batal</button><button class="btn primary" value="ok">Simpan</button></div>`;
+
+  const collect = (fd) => {
+    const config = { preset: fd.get("preset") || undefined };
+    for (const [k, v] of fd.entries()) if (k.startsWith("cfg_") && v !== "") config[k.slice(4)] = ["min", "max"].includes(k.slice(4)) ? Number(v) : v;
+    return { name: fd.get("name"), kind: fd.get("kind"), driver: fd.get("driver"), config };
+  };
+  const rerenderFields = (cfgOverride) => {
+    const fd = new FormData(dform);
+    const cur = collect(fd);
+    $("#fields", dform).innerHTML = fieldHtml(cur.driver, cur.kind, cfgOverride || cur.config);
+  };
+  const p = openDialog(html, async (fd, action) => {
+    if (action === "fill") {
+      const preset = PRESETS[fd.get("preset")];
+      if (!preset?.fill) return undefined;
+      const t = (fd.get("target") || "").trim();
+      if (!t) { alertMsg(preset.ask); return undefined; }
+      dform.driver.value = preset.driver;
+      rerenderFields(preset.fill(t, fd.get("kind")));
+      return undefined;
+    }
+    const input = collect(fd);
+    const saved = dev ? await app.store.updateDevice(dev.id, input) : await app.store.createDevice(input);
+    app.devices.set(saved.id, saved);
+    return saved;
+  });
+  dform.kind.onchange = dform.driver.onchange = () => rerenderFields();
+  dform.preset.onchange = () => { $("#ask-label", dform).textContent = PRESETS[dform.preset.value]?.ask || "Topic / IP"; };
+  dform.preset.onchange();
+  const result = await p;
+  render();
+  return result;
+}
+
+async function devicesDialog() {
+  const list = [...app.devices.values()];
+  const html = `<h2>Perangkat</h2>
+    <ul class="dev-list">${list.map((d) => `<li><div><div>${esc(d.name)}</div><div class="meta">${d.kind} · ${d.driver}${d.config.preset ? " · " + d.config.preset : ""}</div></div>
+      <div><button class="btn small" value="edit:${d.id}" formnovalidate>Ubah</button> <button class="btn small danger" value="del:${d.id}" formnovalidate>Hapus</button></div></li>`).join("") || "<li class='hint'>Belum ada perangkat</li>"}</ul>
+    <div class="footer">${app.store.mode === "demo" ? `<button class="btn danger" value="reset" formnovalidate>Reset demo</button>` : ""}
+      <button class="btn" value="cancel" formnovalidate>Tutup</button><button class="btn primary" value="add">+ Tambah perangkat</button></div>`;
+  const action = await openDialog(html, (_fd, a) => a);
+  if (!action) return;
+  const [verb, id] = action.split(":");
+  if (verb === "add") await deviceFormDialog(null);
+  else if (verb === "edit") await deviceFormDialog(app.devices.get(id));
+  else if (verb === "del") { await app.store.deleteDevice(id); app.devices.delete(id); render(); }
+  else if (verb === "reset") return app.store.reset();
+  if (verb !== "cancel") devicesDialog();
+}
+
+// ---------- Mulai ----------
+$("#btn-edit").onclick = () => {
+  app.editing = !app.editing;
+  $("#btn-edit").textContent = app.editing ? "Selesai" : "Edit dashboard";
+  $("#palette").classList.toggle("hidden", !app.editing);
+  render();
+};
+$("#btn-devices").onclick = devicesDialog;
+window.addEventListener("resize", () => render());
+
+async function loadHistory(id) {
+  try { app.history.set(id, await app.store.history(id)); } catch {}
+}
+
+(async function init() {
+  app.store = await createStore();
+  const badge = $("#mode-badge");
+  badge.textContent = app.store.mode === "demo" ? "MODE DEMO" : "TERHUBUNG KE SERVER";
+  badge.classList.add(app.store.mode);
+  for (const d of await app.store.listDevices()) app.devices.set(d.id, d);
+  app.layout = (await app.store.getLayout()) || [];
+  await Promise.all([...app.devices.values()].filter((d) => d.kind !== "switch").map((d) => loadHistory(d.id)));
+  render();
+  app.store.subscribe((ev) => {
+    if (ev.type === "device_updated") {
+      const d = ev.device;
+      app.devices.set(d.id, d);
+      const h = app.history.get(d.id) || [];
+      h.push({ value: d.state, recorded_at: d.updated_at });
+      if (h.length > 200) h.shift();
+      app.history.set(d.id, h);
+      refreshDevice(d.id);
+    } else if (ev.type === "device_deleted") {
+      app.devices.delete(ev.id); render();
+    } else if (ev.type === "dashboard_updated" && !app.editing) {
+      app.layout = ev.layout; render();
+    }
+  });
+})();

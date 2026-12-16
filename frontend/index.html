@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Rumah Pintar</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">🏠 Rumah Pintar <span id="mode-badge" class="badge"></span></div>
+    <div class="actions">
+      <button id="btn-devices" class="btn">Perangkat</button>
+      <button id="btn-edit" class="btn primary">Edit dashboard</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="palette" class="palette hidden">
+      <h3>Tambah kartu</h3>
+      <p class="hint">Seret kartu ke dashboard.</p>
+      <div class="palette-item" data-type="switch">💡 Saklar</div>
+      <div class="palette-item" data-type="dimmer">🎚️ Dimmer</div>
+      <div class="palette-item" data-type="sensor">🌡️ Sensor</div>
+      <div class="palette-item" data-type="chart">📈 Grafik</div>
+      <div class="palette-item" data-type="label">🔤 Judul</div>
+      <p class="hint">Di mode edit: geser kartu untuk memindah, tarik pojok kanan bawah untuk mengubah ukuran.</p>
+    </aside>
+
+    <main>
+      <div id="grid" class="grid"></div>
+      <div id="empty" class="empty hidden">
+        Dashboard masih kosong. Klik <b>Edit dashboard</b> lalu seret kartu dari panel kiri.
+      </div>
+    </main>
+  </div>
+
+  <!-- Dialog umum -->
+  <dialog id="dialog"><form method="dialog" id="dialog-form"></form></dialog>
+
+  <script src="config.js"></script>
+  <script src="store.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
