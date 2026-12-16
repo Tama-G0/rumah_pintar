@@ -62,6 +62,9 @@ fn validate(input: &DeviceInput) -> Result<(), ApiError> {
     if !KINDS.contains(&input.kind.as_str()) {
         return Err(bad(format!("kind harus salah satu dari {KINDS:?}")));
     }
+    if (input.kind == "camera") != (input.driver == "stream") {
+        return Err(bad("kamera harus memakai driver stream, dan driver stream hanya untuk kamera"));
+    }
     if !DRIVERS.contains(&input.driver.as_str()) {
         return Err(bad(format!("driver harus salah satu dari {DRIVERS:?}")));
     }
@@ -72,6 +75,7 @@ fn initial_state(kind: &str, config: &Value) -> Value {
     match kind {
         "switch" => json!({ "on": false }),
         "dimmer" => json!({ "on": false, "level": 0 }),
+        "camera" => json!({}),
         _ => json!({ "value": null, "unit": config.get("unit").cloned().unwrap_or(json!("")) }),
     }
 }
@@ -145,8 +149,8 @@ async fn command(
     Json(cmd): Json<Value>,
 ) -> ApiResult<Device> {
     let device = s.get_device(id).await?.ok_or_else(not_found)?;
-    if device.kind == "sensor" {
-        return Err(bad("sensor tidak bisa diberi perintah"));
+    if device.kind == "sensor" || device.kind == "camera" {
+        return Err(bad("sensor dan kamera tidak bisa diberi perintah"));
     }
     if !cmd.is_object() {
         return Err(bad("perintah harus berupa objek JSON"));

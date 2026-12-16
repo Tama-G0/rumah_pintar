@@ -4,9 +4,10 @@ use serde_json::Value;
 use uuid::Uuid;
 
 /// Jenis perangkat yang didukung dashboard.
-pub const KINDS: &[&str] = &["switch", "dimmer", "sensor"];
+pub const KINDS: &[&str] = &["switch", "dimmer", "sensor", "camera"];
 /// Driver (cara berkomunikasi) yang didukung backend.
-pub const DRIVERS: &[&str] = &["virtual", "mqtt", "http"];
+/// `stream` dipakai kamera CCTV: stream diputar langsung oleh browser (MJPEG, HLS, go2rtc).
+pub const DRIVERS: &[&str] = &["virtual", "mqtt", "http", "stream"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct Device {

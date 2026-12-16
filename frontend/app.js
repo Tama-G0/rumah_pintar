@@ -15,6 +15,7 @@ const TYPE_INFO = {
   dimmer: { label: "Lampu + slider", kinds: ["dimmer"], w: 4, h: 2 },
   sensor: { label: "Sensor", kinds: ["sensor"], w: 3, h: 1 },
   chart: { label: "Grafik", kinds: ["sensor", "dimmer"], w: 6, h: 3 },
+  camera: { label: "CCTV", kinds: ["camera"], w: 6, h: 4 },
   chips: { label: "Chips ringkasan", kinds: [], w: 12, h: 1 },
   label: { label: "Judul", kinds: [], w: 12, h: 1 },
 };
@@ -27,12 +28,13 @@ const COLORS = {
   brown: "121,85,72", grey: "158,158,158", "blue-grey": "96,125,139",
 };
 const ICON_CHOICES = ["lightbulb", "lightbulbGroup", "powerPlug", "power", "fan", "airConditioner", "television", "toggleSwitch",
-  "door", "thermometer", "waterPercent", "flash", "gauge", "leaf", "home"];
+  "door", "cctv", "doorbellVideo", "thermometer", "waterPercent", "flash", "gauge", "leaf", "home"];
 
 const svgIcon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${(window.ICONS || {})[name] || ICONS.home}"/></svg>`;
 
 function iconFor(dev) {
   if (dev.config?.icon) return dev.config.icon;
+  if (dev.kind === "camera") return "cctv";
   if (dev.kind !== "sensor") return "lightbulb";
   const u = (dev.config?.unit || "").toLowerCase();
   if (u.includes("°") || u === "c") return "thermometer";
@@ -47,12 +49,13 @@ function colorFor(dev) {
 }
 function fmtValue(dev) {
   const s = dev.state || {};
+  if (dev.kind === "camera") return "Live";
   if (dev.kind === "switch") return s.on ? "Nyala" : "Mati";
   if (dev.kind === "dimmer") return s.on ? `${s.level ?? 0}%` : "Mati";
   const v = typeof s.value === "number" ? (Math.round(s.value * 10) / 10).toString() : esc(s.value ?? "–");
   return `${v} ${esc(s.unit || dev.config?.unit || "")}`.trim();
 }
-const isActive = (dev) => (dev.kind === "sensor" ? dev.state?.value != null : !!dev.state?.on);
+const isActive = (dev) => dev.kind === "camera" || (dev.kind === "sensor" ? dev.state?.value != null : !!dev.state?.on);
 
 // ---------- Geometri grid ----------
 function colWidth() { return (grid.clientWidth - GAP * (COLS - 1)) / COLS; }
@@ -87,6 +90,7 @@ function render() {
   grid.classList.toggle("editing", app.editing);
   grid.innerHTML = "";
   for (const item of app.layout) grid.appendChild(renderCard(item));
+  mountCameras();
   const rows = app.layout.reduce((m, i) => Math.max(m, i.y + i.h), 0) + (app.editing ? 3 : 0);
   grid.style.height = Math.max(rows * (ROW + GAP), 400) + "px";
   $("#empty").classList.toggle("hidden", app.layout.length > 0);
@@ -130,6 +134,8 @@ function renderBody(item) {
     }
     case "sensor":
       return stateItem(dev, title, false);
+    case "camera":
+      return renderCamera(item, dev);
     case "chart":
       return stateItem(dev, title, false) + `<div class="m-graph">${renderChart(dev)}</div>`;
   }
@@ -137,7 +143,7 @@ function renderBody(item) {
 }
 
 function renderChips() {
-  const chips = [...app.devices.values()].map((d) => {
+  const chips = [...app.devices.values()].filter((d) => d.kind !== "camera").map((d) => {
     const on = isActive(d);
     return `<button class="m-chip ${on ? "active" : ""}" style="--rgb:${colorFor(d)}" ${d.kind !== "sensor" ? `data-act="chip-toggle" data-dev="${d.id}"` : ""} title="${esc(d.name)}">
       ${svgIcon(iconFor(d))}<span>${d.kind === "sensor" ? fmtValue(d) : esc(d.name)}</span></button>`;
@@ -223,7 +229,7 @@ function refreshDevice(id) {
   for (const item of app.layout) {
     if (item.deviceId !== id && item.type !== "chips") continue;
     const card = grid.querySelector(`.card[data-id="${item.id}"]`);
-    if (!card || card.classList.contains("sliding") || card.classList.contains("inspecting")) continue;
+    if (!card || item.type === "camera" || card.classList.contains("sliding") || card.classList.contains("inspecting")) continue;
     card.querySelector(".body").innerHTML = renderBody(item);
   }
 }
@@ -248,6 +254,10 @@ grid.addEventListener("click", async (e) => {
   } else if (act === "toggle" && !app.editing) {
     const dev = app.devices.get(item.deviceId);
     if (dev) sendCommand(dev, { on: !dev.state.on });
+  } else if (act === "cam-full" && !app.editing) {
+    const cam = btn.closest(".m-cam");
+    if (document.fullscreenElement) document.exitFullscreen();
+    else (cam.requestFullscreen || cam.webkitRequestFullscreen)?.call(cam);
   } else if (act === "chip-toggle" && !app.editing) {
     const dev = app.devices.get(btn.dataset.dev);
     if (dev) sendCommand(dev, { on: !dev.state.on });
@@ -432,6 +442,12 @@ const PRESETS = {
       : { command_topic: `zigbee2mqtt/${t}/set`, state_topic: `zigbee2mqtt/${t}`, command_template: '{"state":"{{value}}"}', value_path: "state", payload_on: "ON", payload_off: "OFF" } },
   esp32: { label: "ESP32/ESP8266 custom (MQTT)", driver: "mqtt", ask: "Prefix topic, misal: rumah/kamar/lampu",
     fill: (t) => ({ command_topic: `${t}/set`, state_topic: `${t}/state`, payload_on: "1", payload_off: "0" }) },
+  go2rtc: { label: "CCTV RTSP lewat go2rtc", driver: "stream", ask: "Nama stream di go2rtc.yaml, misal: teras",
+    fill: (t) => ({ stream: "go2rtc", url: `http://${location.hostname || "localhost"}:1984`, src: t }) },
+  esp32cam: { label: "ESP32-CAM (MJPEG)", driver: "stream", ask: "Alamat IP ESP32-CAM, misal: 192.168.1.30",
+    fill: (t) => ({ stream: "mjpeg", url: `http://${t}:81/stream` }) },
+  snapshot: { label: "Kamera IP (snapshot JPG)", driver: "stream", ask: "URL snapshot kamera, misal http://IP/snapshot.jpg",
+    fill: (t) => ({ stream: "snapshot", url: t, refresh: "2" }) },
   shelly: { label: "Shelly Gen1 (HTTP)", driver: "http", ask: "Alamat IP Shelly, misal: 192.168.1.20",
     fill: (t) => ({ command_url: `http://${t}/relay/0?turn={{value}}`, method: "GET", state_url: `http://${t}/relay/0`, value_path: "ison", payload_on: "on", payload_off: "off" }) },
 };
@@ -442,20 +458,24 @@ const FIELDS = {
   http: [["command_url", "URL perintah (pakai {{value}})"], ["method", "Method (GET/POST/PUT)"], ["command_body", "Body JSON (opsional, pakai {{value}})"],
     ["state_url", "URL status (opsional, di-poll berkala)"], ["value_path", "Path nilai di JSON"], ["payload_on", "Nilai ON"], ["payload_off", "Nilai OFF"]],
   virtual: [["min", "Nilai minimum simulasi"], ["max", "Nilai maksimum simulasi"]],
+  stream: [["stream", "Jenis stream"], ["url", "URL stream / snapshot / alamat go2rtc (misal http://192.168.1.10:1984)"],
+    ["src", "Nama stream di go2rtc (khusus go2rtc)"], ["refresh", "Interval snapshot dalam detik (khusus snapshot)"]],
 };
 
 async function deviceFormDialog(dev, defaultKind = "switch") {
-  const d = dev || { name: "", kind: defaultKind, driver: "virtual", config: {} };
+  const d = dev || { name: "", kind: defaultKind, driver: defaultKind === "camera" ? "stream" : "virtual", config: defaultKind === "camera" ? { stream: "demo" } : {} };
   const fieldHtml = (driver, kind, cfg) => {
     const list = (FIELDS[driver] || []).filter(([k]) => driver !== "virtual" || kind === "sensor");
     const unit = kind === "sensor" ? `<label>Satuan</label><input name="cfg_unit" value="${esc(cfg.unit || "")}" placeholder="°C, %, W" />` : "";
-    return unit + list.map(([k, l]) => `<label>${esc(l)}</label><input name="cfg_${k}" value="${esc(cfg[k] ?? "")}" />`).join("");
+    return unit + list.map(([k, l]) => k === "stream"
+      ? `<label>${esc(l)}</label><select name="cfg_stream">${CAMERA_STREAMS.map((o) => `<option ${o === (cfg.stream || "demo") ? "selected" : ""}>${o}</option>`).join("")}</select>`
+      : `<label>${esc(l)}</label><input name="cfg_${k}" value="${esc(cfg[k] ?? "")}" />`).join("");
   };
   const html = `<h2>${dev ? "Ubah" : "Tambah"} perangkat</h2>
     <label>Nama</label><input name="name" required value="${esc(d.name)}" />
     <div class="row">
-      <div><label>Jenis</label><select name="kind">${["switch", "dimmer", "sensor"].map((k) => `<option ${k === d.kind ? "selected" : ""}>${k}</option>`).join("")}</select></div>
-      <div><label>Driver</label><select name="driver">${["virtual", "mqtt", "http"].map((k) => `<option ${k === d.driver ? "selected" : ""}>${k}</option>`).join("")}</select></div>
+      <div><label>Jenis</label><select name="kind">${["switch", "dimmer", "sensor", "camera"].map((k) => `<option ${k === d.kind ? "selected" : ""}>${k}</option>`).join("")}</select></div>
+      <div><label>Driver</label><select name="driver">${["virtual", "mqtt", "http", "stream"].map((k) => `<option ${k === d.driver ? "selected" : ""}>${k}</option>`).join("")}</select></div>
     </div>
     <div class="row">
       <div><label>Preset</label><select name="preset">${Object.entries(PRESETS).map(([k, p]) => `<option value="${k}" ${k === (d.config.preset || "") ? "selected" : ""}>${p.label}</option>`).join("")}</select></div>
@@ -474,11 +494,16 @@ async function deviceFormDialog(dev, defaultKind = "switch") {
   const collect = (fd) => {
     const config = { preset: fd.get("preset") || undefined };
     for (const [k, v] of fd.entries()) if (k.startsWith("cfg_") && v !== "") config[k.slice(4)] = ["min", "max"].includes(k.slice(4)) ? Number(v) : v;
-    return { name: fd.get("name"), kind: fd.get("kind"), driver: fd.get("driver"), config };
+    const kind = fd.get("kind");
+    let driver = fd.get("driver");
+    if (kind === "camera") driver = "stream";
+    else if (driver === "stream") driver = "virtual";
+    return { name: fd.get("name"), kind, driver, config };
   };
   const rerenderFields = (cfgOverride) => {
     const fd = new FormData(dform);
     const cur = collect(fd);
+    dform.driver.value = cur.driver;
     $("#fields", dform).innerHTML = fieldHtml(cur.driver, cur.kind, cfgOverride || cur.config);
   };
   const p = openDialog(html, async (fd, action) => {
@@ -487,8 +512,9 @@ async function deviceFormDialog(dev, defaultKind = "switch") {
       if (!preset?.fill) return undefined;
       const t = (fd.get("target") || "").trim();
       if (!t) { alertMsg(preset.ask); return undefined; }
+      if (preset.driver === "stream") dform.kind.value = "camera";
       dform.driver.value = preset.driver;
-      rerenderFields(preset.fill(t, fd.get("kind")));
+      rerenderFields(preset.fill(t, dform.kind.value));
       return undefined;
     }
     const input = collect(fd);

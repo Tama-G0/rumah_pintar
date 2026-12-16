@@ -3,6 +3,7 @@
 //! - `virtual`: perangkat simulasi untuk uji coba tanpa hardware.
 //! - `mqtt`   : ESP32/ESP8266, Tasmota, Zigbee2MQTT, ESPHome (MQTT), dll.
 //! - `http`   : Shelly, ESPHome REST, atau perangkat apa pun yang punya URL.
+//! - `stream` : kamera CCTV; stream diputar langsung di browser (lihat frontend/camera.js).
 //!
 //! Untuk menambah driver baru, buat file baru di folder ini lalu daftarkan di
 //! `send_command`, `on_device_changed`, dan `start`.
@@ -28,6 +29,7 @@ pub async fn send_command(s: &AppState, d: &Device, cmd: &Value) -> Result<Optio
         "virtual" => Ok(s.apply_state(d.id, patch).await?),
         "mqtt" => mqtt::send(s, d, &patch).await,
         "http" => http::send(s, d, &patch).await,
+        "stream" => anyhow::bail!("kamera tidak menerima perintah"),
         other => anyhow::bail!("driver tidak dikenal: {other}"),
     }
 }

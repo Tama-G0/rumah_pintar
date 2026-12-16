@@ -3,7 +3,7 @@
 Aplikasi home automation buatan sendiri: dashboard web **drag and drop**, backend **Rust**, database **PostgreSQL**, dan dukungan banyak jenis perangkat.
 
 ## Fitur
-- **Tampilan bergaya Mushroom**: kartu dengan ikon bulat berwarna, slider lebar untuk dimmer, chips ringkasan, judul, dan grafik. Tersedia tema terang dan gelap. Desainnya terinspirasi [lovelace-mushroom](https://github.com/piitaya/lovelace-mushroom) (Apache 2.0); kodenya ditulis ulang tanpa Home Assistant. Ikon dari [Material Design Icons](https://pictogrammers.com/library/mdi/).
+- **Tampilan bergaya Mushroom**: kartu dengan ikon bulat berwarna, slider lebar untuk dimmer, chips ringkasan, judul, dan grafik. Tersedia tema terang dan gelap. Desainnya terinspirasi [lovelace-mushroom](https://github.com/piitaya/lovelace-mushroom) (Apache 2.0); kodenya ditulis ulang tanpa Home Assistant. Ikon dari [Material Design Icons](https://pictogrammers.com/library/mdi/). Pemutar HLS memakai [hls.js](https://github.com/video-dev/hls.js) (Apache 2.0).
 - **Dashboard drag and drop**: klik *Edit dashboard*, seret kartu (Saklar, Dimmer, Sensor, Grafik, Judul) dari panel kiri, geser untuk memindah, tarik pojok kanan bawah untuk mengubah ukuran. Layout tersimpan otomatis.
 - **Banyak jenis perangkat** lewat driver:
   | Driver | Cocok untuk | Preset di form |
@@ -11,6 +11,8 @@ Aplikasi home automation buatan sendiri: dashboard web **drag and drop**, backen
   | `virtual` | Uji coba tanpa hardware (sensor bergerak acak) | – |
   | `mqtt` | ESP32/ESP8266 custom, Tasmota, ESPHome, Zigbee (lewat Zigbee2MQTT) | Tasmota, ESPHome, Zigbee2MQTT, ESP32 custom |
   | `http` | Shelly, ESPHome REST, perangkat apa pun yang punya URL | Shelly Gen1 |
+  | `stream` | Kamera CCTV (jenis `camera`) | go2rtc (RTSP), ESP32-CAM, snapshot JPG |
+- **CCTV realtime**: kartu kamera dengan mode `demo`, `mjpeg` (misal ESP32-CAM), `snapshot`, `hls`, dan `go2rtc` untuk kamera RTSP (Hikvision, Dahua, Tapo, Ezviz, dll) dengan latensi rendah lewat WebRTC. Ada tombol layar penuh.
 - **Realtime**: perubahan status dikirim ke browser lewat WebSocket.
 - **Riwayat sensor** disimpan di PostgreSQL untuk grafik.
 - **Mode demo**: kalau tidak ada backend (misalnya di GitHub Pages), semua data disimpan di browser.
@@ -56,6 +58,16 @@ DATABASE_URL=postgres://user:pass@localhost/rumah MQTT_HOST=localhost cargo run 
 | `MQTT_HOST`, `MQTT_PORT` | – , `1883` | aktifkan driver MQTT |
 | `MQTT_USER`, `MQTT_PASSWORD` | – | jika broker memakai login |
 | `HTTP_POLL_SECONDS` | `10` | interval polling perangkat HTTP |
+
+## CCTV
+Browser tidak bisa memutar RTSP secara langsung, jadi kamera RTSP dilewatkan ke **go2rtc** (sudah ada di `docker-compose.yml`):
+1. Tulis kamera di `go2rtc/go2rtc.yaml`, misal `teras: rtsp://admin:PASSWORD@192.168.1.64:554/Streaming/Channels/101`.
+2. `docker compose up -d`, lalu cek di `http://localhost:1984`.
+3. Di dashboard: **Perangkat → Tambah**, preset **CCTV RTSP lewat go2rtc**, isi nama stream `teras`, klik *Isi otomatis*, simpan, lalu seret kartu **CCTV** ke dashboard.
+
+Kamera yang sudah menyediakan MJPEG (misal ESP32-CAM `http://IP:81/stream`) atau HLS (`.m3u8`) bisa langsung dipakai tanpa go2rtc.
+
+Catatan: di GitHub Pages (https) browser memblokir kamera lokal `http://`, jadi di sana hanya kamera demo atau URL `https://` yang tampil. Kamera lokal tampil saat aplikasi dijalankan di PC.
 
 ## Contoh konfigurasi perangkat
 **Tasmota** (topic `lampu_teras`): `command_topic=cmnd/lampu_teras/POWER`, `state_topic=stat/lampu_teras/POWER`.

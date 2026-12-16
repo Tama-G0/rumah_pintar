@@ -7,6 +7,7 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString
 function initialState(kind, config) {
   if (kind === "switch") return { on: false };
   if (kind === "dimmer") return { on: false, level: 0 };
+  if (kind === "camera") return {};
   return { value: null, unit: config.unit || "" };
 }
 
@@ -17,6 +18,7 @@ class DemoStore {
     this.key = "rumah-pintar-demo-v2";
     const saved = JSON.parse(localStorage.getItem(this.key) || "null");
     this.data = saved || this.seed();
+    this.migrate();
     this.hist = {};
     // Isi riwayat awal supaya grafik langsung terlihat.
     for (const d of this.data.devices.filter((x) => x.kind === "sensor")) {
@@ -59,6 +61,17 @@ class DemoStore {
         { id: uid(), type: "switch", deviceId: kipas.id, x: 6, y: 7, w: 3, h: 1 },
       ],
     };
+  }
+  // Tambahkan kamera demo ke data demo lama yang belum punya kamera.
+  migrate() {
+    if (this.data.devices.some((d) => d.kind === "camera") || this.data.camAdded) return;
+    const cam = { id: uid(), name: "CCTV Teras", kind: "camera", driver: "stream", config: { stream: "demo" }, state: {},
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+    this.data.devices.push(cam);
+    const bottom = this.data.layout.reduce((m, i) => Math.max(m, i.y + i.h), 0);
+    this.data.layout.push({ id: uid(), type: "camera", deviceId: cam.id, x: 0, y: bottom, w: 6, h: 4 });
+    this.data.camAdded = true;
+    this.save();
   }
   save() { localStorage.setItem(this.key, JSON.stringify(this.data)); }
   emit(ev) { this.listeners.forEach((fn) => fn(ev)); }
