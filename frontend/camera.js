@@ -57,6 +57,7 @@ function createCamMedia(dev) {
     v.onerror = () => camError(box, "Stream HLS gagal dimuat");
     box.appendChild(v);
     let hls = null;
+    v.oncanplay = () => v.play().catch(() => {});
     if (v.canPlayType("application/vnd.apple.mpegurl")) v.src = cfg.url;
     else loadHls().then((Hls) => {
       if (!Hls?.isSupported()) return camError(box, "Browser tidak mendukung HLS");
