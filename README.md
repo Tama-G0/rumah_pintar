@@ -29,6 +29,10 @@ Aplikasi home automation buatan sendiri: dashboard web **drag and drop**, backen
 - **Trigger matahari dan sholat**: otomasi saat matahari terbit/terbenam atau waktu sholat, bisa dengan selisih menit (misal 15 menit sebelum Maghrib).
 - **Syarat otomasi**: otomasi hanya jalan jika rentang jam cocok (boleh lewat tengah malam), mode rumah cocok, atau status perangkat lain cocok.
 - **Mode rumah**: Di rumah, Pergi, Tidur, Liburan. Ganti dari kartu dashboard atau menu samping; bisa dipakai sebagai trigger, syarat, dan aksi otomasi.
+- **Backup dan restore**: unduh semua perangkat, dashboard, otomasi, scene, dan pengaturan ke satu file JSON, lalu pulihkan di PC lain (Pengaturan → Backup dan restore). Backup dari mode demo bisa dipulihkan di PC.
+- **Peringatan otomatis**: notifikasi saat perangkat offline (lewat topic status/LWT, atau tidak ada data selama N menit), saat online lagi, dan saat nilai sensor di atas/di bawah batas. Atur di dialog perangkat bagian *Peringatan*.
+- **Token listrik dan batas biaya**: untuk listrik prabayar, tombol *Isi token* (kWh dari struk atau nominal Rupiah, ditambahkan ke sisa saldo) dan *Samakan dengan meteran*, lalu sisa kWh dan perkiraan hari dihitung dari sensor. Untuk pascabayar, batas biaya per bulan dengan peringatan di 80% (bisa diubah) dan 100%.
+- **Zigbee**: halaman Zigbee menampilkan perangkat dari Zigbee2MQTT, tombol pairing, ganti nama, dan tambah ke dashboard sekali klik (saklar, sensor angka, sensor pintu/gerak/kebocoran).
 - **Firmware ESP32**: contoh siap pakai di folder [`firmware/`](firmware/) untuk relay, DHT22, dan PZEM-004T.
 - **PWA**: bisa dipasang di HP seperti aplikasi (Android: menu Instal aplikasi, iPhone: Tambahkan ke Layar Utama).
 
@@ -87,6 +91,13 @@ Kamera yang sudah menyediakan MJPEG (misal ESP32-CAM `http://IP:81/stream`) atau
 
 Catatan: di GitHub Pages (https) browser memblokir kamera lokal `http://`, jadi di sana hanya kamera demo atau URL `https://` yang tampil. Kamera lokal tampil saat aplikasi dijalankan di PC.
 
+## Zigbee (opsional)
+1. Beli dongle USB Zigbee, misalnya Sonoff ZBDongle-P (chip CC2652, `adapter: zstack`) atau ZBDongle-E (chip EFR32, `adapter: ember`).
+2. Colokkan ke PC dan cek port-nya (`ls /dev/serial/by-id/`). Sesuaikan `devices:` di `docker-compose.yml` dan `serial:` di `zigbee2mqtt/configuration.yaml`.
+3. Jalankan `docker compose --profile zigbee up -d`. Halaman bawaan Zigbee2MQTT ada di http://localhost:8081.
+4. Di Rumah Pintar buka menu **Zigbee**, tekan **Mulai pairing**, lalu reset perangkat Zigbee sampai lampunya berkedip.
+5. Ganti nama perangkat bila perlu, pilih dashboard di kanan atas, lalu tekan **Tambahkan**.
+
 ## Contoh konfigurasi perangkat
 **Tasmota** (topic `lampu_teras`): `command_topic=cmnd/lampu_teras/POWER`, `state_topic=stat/lampu_teras/POWER`.
 
@@ -110,6 +121,12 @@ Catatan: di GitHub Pages (https) browser memblokir kamera lokal `http://`, jadi 
 | GET | `/api/energy/{id}?days=30` | kWh dan biaya per hari |
 | GET | `/api/logs?limit=200&kind=` | log kejadian |
 | GET/PUT | `/api/settings` | Telegram, tarif listrik, lokasi rumah |
+| GET | `/api/energy/summary` | biaya bulan ini, batas, dan sisa token |
+| PUT | `/api/energy/config` | `{"plan":"prepaid","budget":300000,"warn_pct":80,"low_kwh":20,"meter_id":".."}` |
+| POST | `/api/energy/topup`, `/api/energy/calibrate` | `{"kwh":66.7}` atau `{"rupiah":100000}` |
+| GET / POST | `/api/backup`, `/api/restore` | unduh / pulihkan backup JSON |
+| GET | `/api/zigbee` | status Zigbee2MQTT dan daftar perangkat |
+| POST | `/api/zigbee/permit_join`, `/api/zigbee/rename`, `/api/zigbee/remove` | pairing, ganti nama, keluarkan perangkat |
 | GET/PUT | `/api/mode` | mode rumah, body `{"mode":"away"}` (home/away/night/vacation) |
 | POST | `/api/auth/setup`, `/api/auth/login`, `/api/auth/logout` | akun dan sesi |
 | GET | `/api/ws` | WebSocket event realtime |

@@ -12,6 +12,7 @@ pub struct AppState {
     pub events: broadcast::Sender<Event>,
     pub mqtt: Arc<RwLock<Option<rumqttc::AsyncClient>>>,
     pub http: reqwest::Client,
+    pub zigbee: Arc<RwLock<crate::zigbee::ZigbeeState>>,
 }
 
 impl AppState {
@@ -21,6 +22,7 @@ impl AppState {
             db,
             events,
             mqtt: Arc::new(RwLock::new(None)),
+            zigbee: Default::default(),
             http: reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(10))
                 .build()
@@ -52,16 +54,65 @@ impl AppState {
                 .execute(&self.db)
                 .await?;
             let _ = self.events.send(Event::DeviceUpdated { device: d.clone() });
+            // Data baru masuk: perangkat yang tadinya offline (karena lama tidak lapor) dianggap online lagi.
+            if d.state.get("available") == Some(&Value::Bool(false)) && d.cfg_str("availability_topic").is_none() {
+                self.set_available(d, true, "data masuk lagi").await;
+            }
             // Catat perubahan nyala/mati ke log kejadian.
             let was = before.as_ref().and_then(|b| b.state.get("on").cloned());
             if let Some(now) = d.state.get("on").and_then(Value::as_bool) {
                 if was.and_then(|w| w.as_bool()) != Some(now) {
-                    let msg = format!("{} {}", d.name, if now { "menyala" } else { "mati" });
+                    let word = if d.kind == "binary_sensor" {
+                        let class = d.cfg_str("device_class").unwrap_or("generic");
+                        match (class, now) {
+                            ("door" | "window", true) => "terbuka",
+                            ("door" | "window", false) => "tertutup",
+                            ("motion", true) => "mendeteksi gerakan",
+                            ("motion", false) => "tidak ada gerakan",
+                            ("leak", true) => "mendeteksi kebocoran air",
+                            ("smoke", true) => "mendeteksi asap",
+                            (_, true) => "aktif",
+                            (_, false) => "normal",
+                        }
+                    } else if now {
+                        "menyala"
+                    } else {
+                        "mati"
+                    };
+                    let msg = format!("{} {word}", d.name);
                     self.log("state", &msg, None, Some(d.id)).await;
                 }
             }
         }
         Ok(device)
+    }
+
+    /// Tandai perangkat online/offline tanpa menulis riwayat. Kirim notifikasi saat berubah.
+    pub async fn set_available(&self, d: &Device, online: bool, why: &str) {
+        {
+            let was = d.state.get("available").and_then(Value::as_bool).unwrap_or(true);
+            let res = sqlx::query_as::<_, Device>(
+                "UPDATE devices SET state = state || jsonb_build_object('available', $2::bool) WHERE id=$1 RETURNING *",
+            )
+            .bind(d.id)
+            .bind(online)
+            .fetch_optional(&self.db)
+            .await;
+            let Ok(Some(updated)) = res else { return };
+            let _ = self.events.send(Event::DeviceUpdated { device: updated });
+            if was == online {
+                return;
+            }
+            let msg = if online {
+                format!("✅ {} online lagi ({why})", d.name)
+            } else {
+                format!("⚠️ {} offline ({why})", d.name)
+            };
+            self.log("alert", &msg, None, Some(d.id)).await;
+            if d.config.get("notify_offline").and_then(Value::as_bool).unwrap_or(true) {
+                let _ = crate::notify::send(self, &msg, None).await;
+            }
+        }
     }
 
     /// Simpan satu baris log kejadian dan kirim ke browser.

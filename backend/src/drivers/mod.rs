@@ -24,6 +24,9 @@ pub async fn start(s: AppState) {
 }
 
 pub async fn send_command(s: &AppState, d: &Device, cmd: &Value) -> Result<Option<Device>> {
+    if matches!(d.kind.as_str(), "sensor" | "binary_sensor") {
+        anyhow::bail!("sensor tidak menerima perintah");
+    }
     let patch = normalize_command(d, cmd);
     match d.driver.as_str() {
         "virtual" => Ok(s.apply_state(d.id, patch).await?),
@@ -73,19 +76,21 @@ pub fn parse_payload(d: &Device, raw: &str) -> Option<Value> {
         _ => Value::String(raw.to_string()),
     };
     let on_word = d.cfg_str("payload_on").unwrap_or("ON");
-    let as_bool = |v: &Value| match v {
+    // `value_on` (misal "false" untuk sensor pintu Zigbee) menentukan nilai yang berarti aktif.
+    let value_on = d.config.get("value_on").map(scalar_text).filter(|s| !s.is_empty());
+    let as_bool = |v: &Value| if let Some(want) = &value_on { Some(scalar_text(v).eq_ignore_ascii_case(want)) } else { match v {
         Value::Bool(b) => Some(*b),
         Value::Number(n) => n.as_f64().map(|x| x > 0.0),
         Value::String(s) => Some(s.eq_ignore_ascii_case(on_word) || s == "1" || s.eq_ignore_ascii_case("true")),
         _ => None,
-    };
+    } };
     let as_num = |v: &Value| match v {
         Value::Number(n) => n.as_f64(),
         Value::String(s) => s.parse::<f64>().ok(),
         _ => None,
     };
     match d.kind.as_str() {
-        "switch" => Some(json!({ "on": as_bool(&val)? })),
+        "switch" | "binary_sensor" => Some(json!({ "on": as_bool(&val)? })),
         "dimmer" => {
             let level = as_num(&val)?;
             Some(json!({ "level": level, "on": level > 0.0 }))
@@ -117,4 +122,27 @@ pub fn command_value(d: &Device, patch: &Value) -> String {
 
 pub fn render_template(tpl: &str, value: &str) -> String {
     tpl.replace("{{value}}", value)
+}
+
+fn scalar_text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.trim().to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Status online/offline dari topic availability (ESP32 LWT atau Zigbee2MQTT).
+/// Menerima `online`/`offline`, `1`/`0`, `true`/`false`, atau JSON `{"state":"online"}`.
+pub fn parse_availability(raw: &str) -> Option<bool> {
+    let raw = raw.trim();
+    let text = match serde_json::from_str::<Value>(raw) {
+        Ok(Value::Object(o)) => o.get("state").map(scalar_text)?,
+        Ok(v) => scalar_text(&v),
+        Err(_) => raw.to_string(),
+    };
+    match text.to_lowercase().as_str() {
+        "online" | "1" | "true" | "on" => Some(true),
+        "offline" | "0" | "false" | "off" => Some(false),
+        _ => None,
+    }
 }

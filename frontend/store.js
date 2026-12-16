@@ -18,11 +18,35 @@ function inTimeRange(from, to, date = new Date()) {
 }
 
 function initialState(kind, config) {
-  if (kind === "switch") return { on: false };
+  if (kind === "switch" || kind === "binary_sensor") return { on: false };
   if (kind === "dimmer") return { on: false, level: 0 };
   if (kind === "camera") return {};
   return { value: null, unit: config.unit || "" };
 }
+
+const BACKUP_FORMAT = "rumah-pintar-backup";
+// Rentang simulasi sensor Zigbee di mode demo, berdasarkan nama nilai.
+const DEMO_RANGES = { temperature: [24, 32], humidity: [50, 80], battery: [80, 100], illuminance: [50, 400], illuminance_lux: [50, 400], power: [0, 150], voltage: [215, 228], energy: [10, 12], pressure: [1005, 1015], co2: [400, 900] };
+
+// Perangkat Zigbee pura-pura untuk mode demo (format sama dengan zigbee2mqtt/bridge/devices).
+function demoZigbeeDevices() {
+  const bin = (name, label, on, off, access = 1) => ({ type: "binary", name, property: name, label, value_on: on, value_off: off, access });
+  const num = (name, label, unit, access = 1) => ({ type: "numeric", name, property: name, label, unit, access });
+  return [
+    { ieee_address: "0x00158d0004a1b2c3", friendly_name: "sensor_pintu_depan", type: "EndDevice", power_source: "Battery", supported: true, interview_state: "SUCCESSFUL",
+      definition: { model: "MCCGQ11LM", vendor: "Aqara", description: "Door and window contact sensor", exposes: [bin("contact", "Contact", false, true), num("battery", "Battery", "%"), num("linkquality", "Linkquality", "lqi")] } },
+    { ieee_address: "0x00158d0005c4d5e6", friendly_name: "suhu_kamar", type: "EndDevice", power_source: "Battery", supported: true, interview_state: "SUCCESSFUL",
+      definition: { model: "WSDCGQ11LM", vendor: "Aqara", description: "Temperature, humidity and pressure sensor", exposes: [num("temperature", "Temperature", "°C"), num("humidity", "Humidity", "%"), num("pressure", "Pressure", "hPa"), num("battery", "Battery", "%")] } },
+    { ieee_address: "0xa4c1380001f2e3d4", friendly_name: "0xa4c1380001f2e3d4", type: "Router", power_source: "Mains (single phase)", supported: true, interview_state: "SUCCESSFUL",
+      definition: { model: "TS011F_plug_1", vendor: "Tuya", description: "Smart plug (with power monitoring)", exposes: [
+        { type: "switch", features: [bin("state", "State", "ON", "OFF", 7)] }, num("power", "Power", "W"), num("energy", "Energy", "kWh"), num("voltage", "Voltage", "V")] } },
+  ];
+}
+const DEMO_NEW_ZIGBEE = { ieee_address: "0x54ef4410007a8b9c", friendly_name: "0x54ef4410007a8b9c", type: "EndDevice", power_source: "Battery", supported: true, interview_state: "SUCCESSFUL",
+  definition: { model: "RTCGQ11LM", vendor: "Aqara", description: "Human body movement and illuminance sensor", exposes: [
+    { type: "binary", name: "occupancy", property: "occupancy", value_on: true, value_off: false, access: 1 },
+    { type: "numeric", name: "illuminance", property: "illuminance", unit: "lx", access: 1 },
+    { type: "numeric", name: "battery", property: "battery", unit: "%", access: 1 }] } };
 
 // ---------- Logika bersama (dipakai mesin otomasi demo) ----------
 function compareValues(actual, op, expected) {
@@ -74,6 +98,7 @@ class DemoStore {
     }
     setInterval(() => this.tickSensors(), 3000);
     setInterval(() => this.tickTime(), 15000);
+    setInterval(() => this.energySummary().then((s) => this.checkEnergyAlerts(s)), 60000);
   }
 
   seed() {
@@ -221,9 +246,25 @@ class DemoStore {
     (this.hist[id] ||= []).push({ value: patch, recorded_at: d.updated_at });
     if (this.hist[id].length > 60) this.hist[id].shift();
     this.save(); this.emit({ type: "device_updated", device: structuredClone(d) });
-    if (typeof d.state.on === "boolean" && wasOn !== d.state.on) this.log("state", `${d.name} ${d.state.on ? "menyala" : "mati"}`, null, d.id);
+    if (typeof d.state.on === "boolean" && wasOn !== d.state.on && d.kind !== "binary_sensor") this.log("state", `${d.name} ${d.state.on ? "menyala" : "mati"}`, null, d.id);
+    if (d.kind === "sensor") this.checkAlert(d);
     this.checkStateAutomations(d);
     return d;
+  }
+  // Peringatan nilai tidak wajar (sama dengan backend/src/monitor.rs).
+  checkAlert(d) {
+    const v = d.state.value, max = parseFloat(d.config.alert_max), min = parseFloat(d.config.alert_min);
+    if (typeof v !== "number") return;
+    const lvl = !isNaN(max) && v > max ? "high" : !isNaN(min) && v < min ? "low" : null;
+    this.alertLast ||= {};
+    const prev = this.alertLast[d.id] ?? null;
+    this.alertLast[d.id] = lvl;
+    if (lvl === prev) return;
+    const u = d.state.unit || d.config.unit || "";
+    const msg = lvl === "high" ? `🚨 ${d.name} terlalu tinggi: ${v} ${u} (batas ${max} ${u})`
+      : lvl === "low" ? `🚨 ${d.name} terlalu rendah: ${v} ${u} (batas ${min} ${u})` : `✅ ${d.name} kembali normal: ${v} ${u}`;
+    this.log("alert", msg.trim(), null, d.id);
+    if (lvl) this.emit({ type: "notification", message: msg.trim() });
   }
   normalize(d, cmd) {
     const patch = {};
@@ -236,7 +277,7 @@ class DemoStore {
   }
   async command(id, cmd, user = "demo") {
     const d = this.data.devices.find((x) => x.id === id);
-    if (!d || d.kind === "sensor" || d.kind === "camera") return d;
+    if (!d || ["sensor", "binary_sensor", "camera"].includes(d.kind)) return d;
     const patch = this.normalize(d, cmd);
     if (user) this.log("command", patch.level != null ? `${d.name} diatur ke ${patch.level}%` : `${d.name} ${patch.on ? "dinyalakan" : "dimatikan"}`, user, d.id);
     // Di mode demo, perangkat MQTT/HTTP hanya disimulasikan.
@@ -246,8 +287,13 @@ class DemoStore {
 
   tickSensors() {
     for (const d of this.data.devices) {
+      if (d.kind === "binary_sensor") {
+        if (Math.random() < 0.03) this.applyState(d.id, { on: !d.state.on });
+        continue;
+      }
       if (d.kind !== "sensor") continue;
-      const min = d.config.min ?? 20, max = d.config.max ?? 30;
+      const r = DEMO_RANGES[d.config.value_path] || [20, 30];
+      const min = Number(d.config.min ?? r[0]), max = Number(d.config.max ?? r[1]);
       const cur = d.state.value ?? (min + max) / 2;
       const step = (max - min) * 0.05;
       const next = Math.round(Math.min(max, Math.max(min, cur + (Math.random() * 2 - 1) * step)) * 10) / 10;
@@ -403,6 +449,171 @@ class DemoStore {
   }
   async authStatus() { return { enabled: false }; }
 
+  // ----- Energi: batas biaya dan token prabayar -----
+  energyConfig() {
+    return { plan: "postpaid", budget: 0, warn_pct: 80, low_kwh: 20, meter_id: null, ...(this.data.settings.energy || {}) };
+  }
+  energyMeter(cfg) {
+    const list = this.data.devices.filter((d) => d.kind === "sensor" && ["w", "kwh"].includes((d.config.unit || "").toLowerCase()));
+    return list.find((d) => d.id === cfg.meter_id) || list[0];
+  }
+  // Pemakaian simulasi sejak waktu tertentu, memakai daya rata-rata sensor W.
+  demoUsedSince(d, iso) {
+    const avgW = ((d.config.min ?? 100) + (d.config.max ?? 500)) / 2;
+    return Math.max(0, (Date.now() - new Date(iso).getTime()) / 3600000) * avgW / 1000;
+  }
+  async energySummary() {
+    const cfg = this.energyConfig();
+    const tariff = this.data.settings.tariff ?? DEFAULT_TARIFF;
+    const d = this.energyMeter(cfg);
+    if (!d) return { config: cfg, tariff, meter: null };
+    const now = new Date();
+    const dayOfMonth = now.getDate();
+    const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+    const r = await this.energy(d.id, dayOfMonth);
+    const monthKwh = r.total_kwh;
+    const elapsed = dayOfMonth - 1 + (now.getHours() * 60 + now.getMinutes()) / 1440;
+    const projected = (monthKwh / Math.max(elapsed, 0.04)) * daysInMonth;
+    const week = await this.energy(d.id, 8);
+    const avgDaily = week.days.slice(0, 7).reduce((s, x) => s + x.kwh, 0) / 7;
+    const budget = Number(cfg.budget) || 0;
+    let prepaid = null;
+    const p = this.data.settings.prepaid;
+    if (p && p.balance_kwh != null) {
+      const used = this.demoUsedSince(d, p.at);
+      const remaining = p.balance_kwh - used;
+      prepaid = { balance_kwh: p.balance_kwh, at: p.at, used_kwh: used, remaining_kwh: remaining, remaining_rp: Math.max(0, remaining) * tariff, days_left: avgDaily > 0.01 ? Math.max(0, remaining) / avgDaily : null };
+    }
+    return { config: cfg, tariff, simulated: true, meter: { id: d.id, name: d.name, unit: d.config.unit, value: d.state.value },
+      month: { label: now.toISOString().slice(0, 7), kwh: monthKwh, cost: monthKwh * tariff, projected_kwh: projected, projected_cost: projected * tariff, budget,
+        pct: budget > 0 ? (monthKwh * tariff / budget) * 100 : null, projected_pct: budget > 0 ? (projected * tariff / budget) * 100 : null, days_in_month: daysInMonth, elapsed_days: elapsed },
+      avg_daily_kwh: avgDaily, prepaid };
+  }
+  async saveEnergyConfig(patch) {
+    this.data.settings.energy = { ...this.energyConfig(), ...patch };
+    this.save(); this.log("energy", "Pengaturan energi diubah", "demo");
+    const s = await this.energySummary();
+    this.checkEnergyAlerts(s);
+    return s;
+  }
+  setBalance(kwh) {
+    this.data.settings.prepaid = { balance_kwh: kwh, at: nowIso() };
+    this.data.settings.energy_alerts = { ...(this.data.settings.energy_alerts || {}), low_warned: false };
+    this.save();
+  }
+  async topupToken({ kwh, rupiah }) {
+    const tariff = this.data.settings.tariff ?? DEFAULT_TARIFF;
+    const add = kwh > 0 ? kwh : rupiah > 0 ? rupiah / tariff : 0;
+    if (!add) throw new Error("isi jumlah kWh atau nominal Rupiah");
+    const s = await this.energySummary();
+    const balance = Math.max(0, s.prepaid?.remaining_kwh ?? 0) + add;
+    this.setBalance(balance);
+    this.log("energy", `Token listrik diisi ${add.toFixed(1)} kWh, saldo sekarang ${balance.toFixed(1)} kWh`, "demo");
+    return this.energySummary();
+  }
+  async calibrateToken(kwh) {
+    if (!(kwh >= 0)) throw new Error("isi sisa kWh di meteran");
+    this.setBalance(kwh);
+    this.log("energy", `Saldo token disamakan dengan meteran: ${kwh.toFixed(1)} kWh`, "demo");
+    const s = await this.energySummary();
+    this.checkEnergyAlerts(s);
+    return s;
+  }
+  checkEnergyAlerts(s) {
+    if (!s.meter) return;
+    const al = (this.data.settings.energy_alerts ||= {});
+    if (al.month !== s.month.label) { al.month = s.month.label; al.warned = []; }
+    const msgs = [];
+    if (s.config.plan === "prepaid") {
+      const rem = s.prepaid?.remaining_kwh;
+      if (rem != null && rem <= Number(s.config.low_kwh) && !al.low_warned) {
+        msgs.push(`🔌 Token listrik tinggal ${Math.max(0, rem).toFixed(1)} kWh${s.prepaid.days_left != null ? `, cukup untuk sekitar ${Math.round(s.prepaid.days_left)} hari lagi` : ""}. Waktunya isi token.`);
+        al.low_warned = true;
+      }
+    } else if (s.month.pct != null) {
+      const crossed = [...new Set([Math.round(Number(s.config.warn_pct) || 80), 100])].filter((l) => s.month.pct >= l && !al.warned.includes(l));
+      if (crossed.length) {
+        const lvl = Math.max(...crossed);
+        al.warned.push(...crossed);
+        {
+          msgs.push(lvl >= 100 ? `💸 Biaya listrik bulan ini Rp${Math.round(s.month.cost).toLocaleString("id-ID")} sudah melewati batas Rp${Math.round(s.month.budget).toLocaleString("id-ID")}.`
+            : `💡 Biaya listrik bulan ini Rp${Math.round(s.month.cost).toLocaleString("id-ID")} sudah ${Math.round(s.month.pct)}% dari batas Rp${Math.round(s.month.budget).toLocaleString("id-ID")}.`);
+        }
+      }
+    }
+    this.save();
+    for (const m of msgs) { this.log("alert", m); this.emit({ type: "notification", message: m }); }
+  }
+
+  // ----- Backup dan restore -----
+  async backup() {
+    const d = this.data;
+    const { telegram_token, energy_alerts, prepaid, ...settings } = d.settings;
+    this.log("backup", "Backup diunduh", "demo");
+    return { format: BACKUP_FORMAT, version: 1, created_at: nowIso(), source: "demo",
+      devices: d.devices.map(({ id, name, kind, driver, config }) => ({ id, name, kind, driver, config })),
+      dashboards: structuredClone(d.dashboards), automations: d.automations.map(({ _stamp, ...a }) => a), scenes: structuredClone(d.scenes), settings };
+  }
+  async restore(b) {
+    if (b?.format !== BACKUP_FORMAT) throw new Error("ini bukan file backup Rumah Pintar");
+    if (!Array.isArray(b.dashboards) || !b.dashboards.length) throw new Error("backup tidak berisi dashboard");
+    const d = this.data;
+    d.devices = (b.devices || []).map((x) => ({ ...x, config: x.config || {}, state: initialState(x.kind, x.config || {}), created_at: nowIso(), updated_at: nowIso() }));
+    for (const x of d.devices) if (x.kind === "sensor") { const r = DEMO_RANGES[x.config.value_path] || [x.config.min ?? 20, x.config.max ?? 30]; x.state.value = Math.round(((Number(r[0]) + Number(r[1])) / 2) * 10) / 10; }
+    d.dashboards = b.dashboards; d.automations = b.automations || []; d.scenes = b.scenes || [];
+    const { telegram_token, energy_alerts, prepaid, ...rest } = b.settings || {};
+    d.settings = { ...d.settings, ...rest };
+    d.camAdded = true; d.v3 = true;
+    const msg = `Backup dipulihkan: ${d.devices.length} perangkat, ${d.dashboards.length} dashboard, ${d.automations.length} otomasi, ${d.scenes.length} scene`;
+    this.save(); this.log("backup", msg, "demo");
+    return { ok: true, message: msg };
+  }
+
+  // ----- Zigbee (simulasi) -----
+  async zigbeeStatus() {
+    const z = (this.data.zigbee ||= { devices: demoZigbeeDevices() });
+    const permit = !!z.permit_end && z.permit_end > Date.now();
+    return { mqtt: true, simulated: true, base_topic: "zigbee2mqtt", bridge: "online", version: "2.x (simulasi)", permit_join: permit, permit_join_end: permit ? z.permit_end : null, devices: structuredClone(z.devices) };
+  }
+  async zigbeePermitJoin(seconds) {
+    const z = (this.data.zigbee ||= { devices: demoZigbeeDevices() });
+    z.permit_end = seconds > 0 ? Date.now() + seconds * 1000 : null;
+    this.save();
+    this.log("zigbee", seconds > 0 ? `Pairing Zigbee dibuka ${seconds} detik` : "Pairing Zigbee dihentikan", "demo");
+    this.emit({ type: "zigbee_changed" });
+    clearTimeout(this.pairTimer);
+    // Simulasi: sensor gerak baru bergabung beberapa detik setelah pairing dibuka.
+    if (seconds > 0 && !z.devices.some((x) => x.ieee_address === DEMO_NEW_ZIGBEE.ieee_address)) {
+      this.pairTimer = setTimeout(() => {
+        z.devices.push(structuredClone(DEMO_NEW_ZIGBEE)); this.save();
+        const m = `Perangkat Zigbee baru bergabung: ${DEMO_NEW_ZIGBEE.friendly_name}`;
+        this.log("zigbee", m); this.emit({ type: "notification", message: m }); this.emit({ type: "zigbee_changed" });
+      }, 5000);
+    }
+    return { ok: true };
+  }
+  async zigbeeRename(from, to) {
+    const z = this.data.zigbee;
+    const dev = z?.devices.find((x) => x.friendly_name === from);
+    if (!dev) throw new Error("perangkat tidak ditemukan");
+    dev.friendly_name = to;
+    for (const d of this.data.devices.filter((x) => x.config.zigbee === from)) {
+      d.config.zigbee = to;
+      for (const k of ["state_topic", "command_topic", "availability_topic"]) if (d.config[k]) d.config[k] = d.config[k].replace(`zigbee2mqtt/${from}`, `zigbee2mqtt/${to}`);
+      this.emit({ type: "device_updated", device: structuredClone(d) });
+    }
+    this.save(); this.log("zigbee", `Perangkat Zigbee ${from} diganti nama menjadi ${to}`, "demo");
+    this.emit({ type: "zigbee_changed" });
+    return { ok: true };
+  }
+  async zigbeeRemove(id) {
+    const z = this.data.zigbee;
+    z.devices = z.devices.filter((x) => x.friendly_name !== id && x.ieee_address !== id);
+    this.save(); this.log("zigbee", `Perangkat Zigbee ${id} dikeluarkan dari jaringan`, "demo");
+    this.emit({ type: "zigbee_changed" });
+    return { ok: true };
+  }
+
   // ----- Mode rumah -----
   async getMode() { return { mode: this.data.settings.home_mode || "home" }; }
   async setMode(mode, user = "demo") {
@@ -477,6 +688,16 @@ class ApiStore {
   getSettings() { return this.req("/api/settings"); }
   saveSettings(patch) { return this.req("/api/settings", { method: "PUT", body: JSON.stringify(patch) }); }
   testNotify() { return this.req("/api/notify/test", { method: "POST" }); }
+  energySummary() { return this.req("/api/energy/summary"); }
+  saveEnergyConfig(patch) { return this.req("/api/energy/config", { method: "PUT", body: JSON.stringify(patch) }); }
+  topupToken(body) { return this.req("/api/energy/topup", { method: "POST", body: JSON.stringify(body) }); }
+  calibrateToken(kwh) { return this.req("/api/energy/calibrate", { method: "POST", body: JSON.stringify({ kwh }) }); }
+  backup() { return this.req("/api/backup"); }
+  restore(b) { return this.req("/api/restore", { method: "POST", body: JSON.stringify(b) }); }
+  zigbeeStatus() { return this.req("/api/zigbee"); }
+  zigbeePermitJoin(seconds) { return this.req("/api/zigbee/permit_join", { method: "POST", body: JSON.stringify({ seconds }) }); }
+  zigbeeRename(from, to) { return this.req("/api/zigbee/rename", { method: "POST", body: JSON.stringify({ from, to }) }); }
+  zigbeeRemove(id) { return this.req("/api/zigbee/remove", { method: "POST", body: JSON.stringify({ id }) }); }
   getMode() { return this.req("/api/mode"); }
   setMode(mode) { return this.req("/api/mode", { method: "PUT", body: JSON.stringify({ mode }) }); }
 }

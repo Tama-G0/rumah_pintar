@@ -13,7 +13,7 @@ const grid = $("#grid");
 const TYPE_INFO = {
   switch: { label: "Saklar", kinds: ["switch", "dimmer"], w: 3, h: 1 },
   dimmer: { label: "Lampu + slider", kinds: ["dimmer"], w: 4, h: 2 },
-  sensor: { label: "Sensor", kinds: ["sensor"], w: 3, h: 1 },
+  sensor: { label: "Sensor", kinds: ["sensor", "binary_sensor"], w: 3, h: 1 },
   chart: { label: "Grafik", kinds: ["sensor", "dimmer"], w: 6, h: 3 },
   camera: { label: "CCTV", kinds: ["camera"], w: 6, h: 4 },
   scene: { label: "Scene", kinds: [], w: 4, h: 1 },
@@ -32,34 +32,57 @@ const COLORS = {
   brown: "121,85,72", grey: "158,158,158", "blue-grey": "96,125,139",
 };
 const ICON_CHOICES = ["lightbulb", "lightbulbGroup", "powerPlug", "power", "fan", "airConditioner", "television", "toggleSwitch",
-  "door", "cctv", "doorbellVideo", "thermometer", "waterPercent", "flash", "gauge", "leaf", "home"];
+  "door", "doorOpen", "motionSensor", "waterAlert", "smokeDetector", "cctv", "doorbellVideo", "thermometer", "waterPercent", "flash", "gauge", "battery", "leaf", "home"];
+
+// Jenis sensor dua keadaan: [label aktif, label normal, ikon aktif, ikon normal, warna].
+const BINARY_CLASSES = {
+  door: ["Terbuka", "Tertutup", "doorOpen", "doorClosed", "orange"],
+  window: ["Terbuka", "Tertutup", "doorOpen", "doorClosed", "orange"],
+  motion: ["Ada gerakan", "Tidak ada gerakan", "motionSensor", "motionSensorOff", "purple"],
+  leak: ["Bocor!", "Kering", "waterAlert", "water", "blue"],
+  smoke: ["Ada asap!", "Aman", "smokeDetectorAlert", "smokeDetector", "red"],
+  vibration: ["Bergetar", "Diam", "vibrate", "vibrate", "teal"],
+  generic: ["Aktif", "Normal", "checkCircle", "checkCircle", "green"],
+};
+const binaryClass = (dev) => BINARY_CLASSES[dev.config?.device_class] || BINARY_CLASSES.generic;
+const isOffline = (dev) => dev.state?.available === false;
 
 const svgIcon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${(window.ICONS || {})[name] || ICONS.home}"/></svg>`;
 
 function iconFor(dev) {
   if (dev.config?.icon) return dev.config.icon;
   if (dev.kind === "camera") return "cctv";
+  if (dev.kind === "binary_sensor") { const c = binaryClass(dev); return dev.state?.on ? c[2] : c[3]; }
   if (dev.kind !== "sensor") return "lightbulb";
   const u = (dev.config?.unit || "").toLowerCase();
   if (u.includes("°") || u === "c") return "thermometer";
+  if (dev.config?.value_path === "battery") return "battery";
   if (u === "%") return "waterPercent";
   if (u === "w" || u === "kwh" || u === "v" || u === "a") return "flash";
   return "gauge";
 }
 function colorFor(dev) {
   if (dev.config?.color && COLORS[dev.config.color]) return COLORS[dev.config.color];
+  if (dev.kind === "binary_sensor") return COLORS[binaryClass(dev)[4]];
   const icon = iconFor(dev);
   return COLORS[{ thermometer: "deep-orange", waterPercent: "blue", flash: "amber", gauge: "teal", fan: "cyan", airConditioner: "light-blue" }[icon] || "amber"];
 }
 function fmtValue(dev) {
   const s = dev.state || {};
   if (dev.kind === "camera") return "Live";
+  if (isOffline(dev)) return "Offline";
+  if (dev.kind === "binary_sensor") { const c = binaryClass(dev); return s.on ? c[0] : c[1]; }
   if (dev.kind === "switch") return s.on ? "Nyala" : "Mati";
   if (dev.kind === "dimmer") return s.on ? `${s.level ?? 0}%` : "Mati";
   const v = typeof s.value === "number" ? (Math.round(s.value * 10) / 10).toString() : esc(s.value ?? "–");
   return `${v} ${esc(s.unit || dev.config?.unit || "")}`.trim();
 }
-const isActive = (dev) => dev.kind === "camera" || (dev.kind === "sensor" ? dev.state?.value != null : !!dev.state?.on);
+const isActive = (dev) => !isOffline(dev) && (dev.kind === "camera" || (dev.kind === "sensor" ? dev.state?.value != null : !!dev.state?.on));
+// Sensor yang sedang di luar batas peringatan (alert_min / alert_max).
+function isAlerting(dev) {
+  const v = dev.state?.value, max = parseFloat(dev.config?.alert_max), min = parseFloat(dev.config?.alert_min);
+  return dev.kind === "sensor" && typeof v === "number" && ((!isNaN(max) && v > max) || (!isNaN(min) && v < min));
+}
 
 // ---------- Geometri grid ----------
 function colWidth() { return (grid.clientWidth - GAP * (COLS - 1)) / COLS; }
@@ -135,8 +158,9 @@ function renderCard(item) {
 
 // Baris ikon bulat + nama + status, seperti "state item" di Mushroom.
 function stateItem(dev, title, toggleable) {
-  return `<div class="m-state" ${toggleable ? 'data-act="toggle"' : ""}>
-    <div class="m-shape ${isActive(dev) ? "active" : ""}" style="--rgb:${colorFor(dev)}">${svgIcon(iconFor(dev))}</div>
+  const warn = isOffline(dev) ? "offline" : isAlerting(dev) ? "alerting" : "";
+  return `<div class="m-state ${warn}" ${toggleable ? 'data-act="toggle"' : ""}>
+    <div class="m-shape ${isActive(dev) ? "active" : ""}" style="--rgb:${warn === "alerting" ? COLORS.red : colorFor(dev)}">${svgIcon(warn === "offline" ? "wifiOff" : warn === "alerting" ? "alert" : iconFor(dev))}</div>
     <div class="m-info"><div class="m-primary">${esc(title)}</div><div class="m-secondary">${fmtValue(dev)}</div></div>
   </div>`;
 }
@@ -179,8 +203,9 @@ function renderBody(item) {
 function renderChips() {
   const chips = [...app.devices.values()].filter((d) => d.kind !== "camera").map((d) => {
     const on = isActive(d);
-    return `<button class="m-chip ${on ? "active" : ""}" style="--rgb:${colorFor(d)}" ${d.kind !== "sensor" ? `data-act="chip-toggle" data-dev="${d.id}"` : ""} title="${esc(d.name)}">
-      ${svgIcon(iconFor(d))}<span>${d.kind === "sensor" ? fmtValue(d) : esc(d.name)}</span></button>`;
+    const sensor = d.kind === "sensor" || d.kind === "binary_sensor";
+    return `<button class="m-chip ${on ? "active" : ""} ${isOffline(d) ? "offline" : ""}" style="--rgb:${isAlerting(d) ? COLORS.red : colorFor(d)}" ${!sensor ? `data-act="chip-toggle" data-dev="${d.id}"` : ""} title="${esc(d.name)}${isOffline(d) ? " (offline)" : ""}">
+      ${svgIcon(isOffline(d) ? "wifiOff" : iconFor(d))}<span>${d.kind === "sensor" ? fmtValue(d) : d.kind === "binary_sensor" ? esc(d.name) + " · " + fmtValue(d) : esc(d.name)}</span></button>`;
   });
   return `<div class="m-chips">${chips.join("") || '<span class="hint">Belum ada perangkat</span>'}</div>`;
 }
@@ -533,14 +558,23 @@ async function deviceFormDialog(dev, defaultKind = "switch") {
   const fieldHtml = (driver, kind, cfg) => {
     const list = (FIELDS[driver] || []).filter(([k]) => driver !== "virtual" || kind === "sensor");
     const unit = kind === "sensor" ? `<label>Satuan</label><input name="cfg_unit" value="${esc(cfg.unit || "")}" placeholder="°C, %, W" />` : "";
-    return unit + list.map(([k, l]) => k === "stream"
+    const binary = kind === "binary_sensor" ? `<div class="row">
+        <div><label>Jenis sensor</label><select name="cfg_device_class">${Object.entries({ door: "Pintu", window: "Jendela", motion: "Gerak", leak: "Kebocoran air", smoke: "Asap", vibration: "Getaran", generic: "Lainnya" }).map(([k, l]) => `<option value="${k}" ${k === (cfg.device_class || "generic") ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div><label>Nilai yang berarti aktif (opsional)</label><input name="cfg_value_on" value="${esc(cfg.value_on ?? "")}" placeholder="misal false untuk sensor pintu Zigbee" /></div></div>` : "";
+    const watch = kind !== "camera" && driver !== "virtual" ? `<details class="dlg-more" ${cfg.alert_max != null || cfg.alert_min != null || cfg.offline_minutes || cfg.availability_topic ? "open" : ""}><summary>${svgIcon("alert")} Peringatan</summary>
+      ${kind === "sensor" ? `<div class="row"><div><label>Peringatan jika di atas</label><input name="cfg_alert_max" type="number" step="any" value="${esc(cfg.alert_max ?? "")}" placeholder="misal 2000 (W)" /></div>
+        <div><label>Peringatan jika di bawah</label><input name="cfg_alert_min" type="number" step="any" value="${esc(cfg.alert_min ?? "")}" placeholder="misal 15" /></div></div>` : ""}
+      ${driver === "mqtt" ? `<label>Topic online/offline (opsional)</label><input name="cfg_availability_topic" value="${esc(cfg.availability_topic || "")}" placeholder="misal rumah/esp32-relay-1/status" />` : ""}
+      <label>Anggap offline jika tidak ada data selama (menit)</label><input name="cfg_offline_minutes" type="number" min="0" step="1" value="${esc(cfg.offline_minutes ?? "")}" placeholder="kosongkan untuk mematikan" />
+      <p class="note">Notifikasi dikirim ke Telegram saat perangkat offline, online lagi, atau nilainya melewati batas.</p></details>` : "";
+    return unit + binary + list.map(([k, l]) => k === "stream"
       ? `<label>${esc(l)}</label><select name="cfg_stream">${CAMERA_STREAMS.map((o) => `<option ${o === (cfg.stream || "demo") ? "selected" : ""}>${o}</option>`).join("")}</select>`
-      : `<label>${esc(l)}</label><input name="cfg_${k}" value="${esc(cfg[k] ?? "")}" />`).join("");
+      : `<label>${esc(l)}</label><input name="cfg_${k}" value="${esc(cfg[k] ?? "")}" />`).join("") + watch;
   };
   const html = `<h2>${dev ? "Ubah" : "Tambah"} perangkat</h2>
     <label>Nama</label><input name="name" required value="${esc(d.name)}" />
     <div class="row">
-      <div><label>Jenis</label><select name="kind">${["switch", "dimmer", "sensor", "camera"].map((k) => `<option ${k === d.kind ? "selected" : ""}>${k}</option>`).join("")}</select></div>
+      <div><label>Jenis</label><select name="kind">${["switch", "dimmer", "sensor", "binary_sensor", "camera"].map((k) => `<option ${k === d.kind ? "selected" : ""}>${k}</option>`).join("")}</select></div>
       <div><label>Driver</label><select name="driver">${["virtual", "mqtt", "http", "stream"].map((k) => `<option ${k === d.driver ? "selected" : ""}>${k}</option>`).join("")}</select></div>
     </div>
     <div class="row">
@@ -558,8 +592,12 @@ async function deviceFormDialog(dev, defaultKind = "switch") {
     <div class="footer"><button class="btn" value="cancel" formnovalidate>Batal</button><button class="btn primary" value="ok">Simpan</button></div>`;
 
   const collect = (fd) => {
-    const config = { preset: fd.get("preset") || undefined };
-    for (const [k, v] of fd.entries()) if (k.startsWith("cfg_") && v !== "") config[k.slice(4)] = ["min", "max"].includes(k.slice(4)) ? Number(v) : v;
+    // Simpan field konfigurasi lama yang tidak tampil di form (misal nama Zigbee).
+    const config = { ...Object.fromEntries(Object.entries(d.config || {}).filter(([k]) => !dform.querySelector(`[name="cfg_${k}"]`) && !["preset"].includes(k))), preset: fd.get("preset") || undefined };
+    for (const [k, v] of fd.entries()) if (k.startsWith("cfg_")) {
+      if (v === "") delete config[k.slice(4)];
+      else config[k.slice(4)] = ["min", "max", "alert_min", "alert_max", "offline_minutes"].includes(k.slice(4)) ? Number(v) : v;
+    }
     const kind = fd.get("kind");
     let driver = fd.get("driver");
     if (kind === "camera") driver = "stream";
@@ -689,6 +727,8 @@ async function startApp() {
       app.dashboards = await app.store.listDashboards(); renderTabs();
     } else if (ev.type === "mode_changed") {
       app.mode = ev.mode; refreshType("mode"); renderDrawer();
+    } else if (ev.type === "zigbee_changed") {
+      if (app.view === "zigbee") zigbeeRefresh();
     } else if (ev.type === "notification") {
       toast("🔔 " + ev.message, "notify");
     } else if (ev.type === "log") {

@@ -6,6 +6,7 @@ const SECTIONS = [
   ["automations", "robot", "Otomasi"],
   ["scenes", "palette", "Scene"],
   ["energy", "lightningBolt", "Energi"],
+  ["zigbee", "zigbee", "Zigbee"],
   ["logs", "history", "Log"],
   ["settings", "cog", "Pengaturan"],
 ];
@@ -27,7 +28,7 @@ function route() {
   $("#btn-edit").classList.toggle("hidden", !isDash);
   renderTabs();
   if (isDash) return showDashboard(id || app.dashboards[0]?.id);
-  const fn = { automations: automationsPage, scenes: scenesPage, energy: energyPage, logs: logsPage, settings: settingsPage }[view];
+  const fn = { automations: automationsPage, scenes: scenesPage, energy: energyPage, zigbee: zigbeePage, logs: logsPage, settings: settingsPage }[view];
   page().innerHTML = "";
   (fn || (() => (location.hash = "#/")))();
   window.scrollTo(0, 0);
@@ -413,7 +414,9 @@ async function energyPage() {
   const days = app.energyDays || 30;
   page().innerHTML = `<div class="page-head"><div><h1>Energi</h1><p class="hint">Pemakaian listrik per hari dan perkiraan biaya.</p></div>
     <div class="row-actions"><select id="en-dev">${sensors.map((s) => opt(s.id, s.name, sel)).join("")}</select>
-    <select id="en-days">${[7, 30, 90].map((d) => opt(d, d + " hari", days)).join("")}</select></div></div><div id="en-body" class="hint">Memuat…</div>`;
+    <select id="en-days">${[7, 30, 90].map((d) => opt(d, d + " hari", days)).join("")}</select></div></div>
+    <div id="en-bill" class="card-static bill"><span class="hint">Memuat…</span></div><div id="en-body" class="hint">Memuat…</div>`;
+  renderBill(sensors);
   $("#en-dev").onchange = (e) => { app.energyDevice = e.target.value; energyPage(); };
   $("#en-days").onchange = (e) => { app.energyDays = Number(e.target.value); energyPage(); };
   let r;
@@ -449,9 +452,230 @@ async function energyPage() {
   barsEl.addEventListener("pointerdown", show);
 }
 
+// Panel tagihan: batas biaya bulanan (pascabayar) atau sisa token (prabayar).
+async function renderBill(sensors) {
+  const box = $("#en-bill");
+  let s;
+  try { s = await app.store.energySummary(); } catch (e) { box.innerHTML = `<span class="hint">${esc(e.message)}</span>`; return; }
+  if (!box.isConnected) return;
+  const c = s.config, pre = c.plan === "prepaid";
+  const bar = (pct, cls = "") => `<div class="meter ${cls}"><i style="width:${Math.min(100, Math.max(0, pct || 0))}%"></i></div>`;
+  let main;
+  if (pre) {
+    const p = s.prepaid;
+    if (!p) {
+      main = `<div class="bill-main"><div class="m-secondary">Sisa token</div><div class="m-primary big">Belum diatur</div>
+        <p class="hint">Lihat angka sisa kWh di meteran PLN, lalu tekan <b>Samakan dengan meteran</b>. Setelah itu sisa token dihitung otomatis dari sensor.</p></div>`;
+    } else {
+      const rem = p.remaining_kwh, low = Number(c.low_kwh) || 0;
+      const pct = p.balance_kwh > 0 ? (rem / p.balance_kwh) * 100 : 0;
+      main = `<div class="bill-main"><div class="m-secondary">Sisa token (perkiraan)</div>
+        <div class="m-primary big ${rem <= low ? "danger" : ""}">${fmtNum(Math.max(0, rem), 1)} kWh <small>≈ ${fmtRp(p.remaining_rp)}</small></div>
+        ${bar(pct, rem <= low ? "danger" : "")}
+        <div class="m-secondary">${p.days_left != null ? `Cukup untuk sekitar <b>${fmtNum(p.days_left, 0)} hari</b> lagi · ` : ""}terpakai ${fmtNum(p.used_kwh, 2)} kWh sejak ${fmtTime(p.at)} · peringatan di bawah ${fmtNum(low, 0)} kWh</div></div>`;
+    }
+    main += `<div class="footer"><button class="btn" id="tok-cal">${svgIcon("counter")} Samakan dengan meteran</button><button class="btn primary" id="tok-add">${svgIcon("plus")} Isi token</button></div>`;
+  } else {
+    const m = s.month;
+    if (!m) main = `<span class="hint">Belum ada sensor listrik.</span>`;
+    else {
+      const over = m.pct != null && m.pct >= 100, warn = m.pct != null && m.pct >= (Number(c.warn_pct) || 80);
+      main = `<div class="bill-main"><div class="m-secondary">Biaya bulan ini</div>
+        <div class="m-primary big ${over ? "danger" : ""}">${fmtRp(m.cost)} ${m.budget > 0 ? `<small>dari batas ${fmtRp(m.budget)}</small>` : ""}</div>
+        ${m.budget > 0 ? bar(m.pct, over ? "danger" : warn ? "warn" : "") : ""}
+        <div class="m-secondary">${fmtNum(m.kwh, 1)} kWh · perkiraan akhir bulan <b>${fmtRp(m.projected_cost)}</b>${m.projected_pct != null ? ` (${fmtNum(m.projected_pct, 0)}% dari batas)` : ""}
+          ${m.budget > 0 ? ` · peringatan di ${fmtNum(c.warn_pct, 0)}% dan 100%` : " · atur batas biaya di bawah"}</div></div>`;
+    }
+  }
+  const meters = sensors.map((d) => opt(d.id, d.name, s.meter?.id)).join("");
+  box.innerHTML = `<div class="bill-head"><h2>${svgIcon(pre ? "ticketConfirmation" : "cash")} ${pre ? "Token listrik (prabayar)" : "Batas biaya bulanan (pascabayar)"}</h2>
+      ${s.meter ? `<span class="m-secondary">dari ${esc(s.meter.name)}</span>` : ""}</div>
+    ${s.simulated ? `<p class="note-box">Mode demo: pemakaian disimulasikan.</p>` : ""}
+    ${main}
+    <details class="dlg-more"><summary>${svgIcon("cog")} Atur</summary><form id="bill-form" class="settings">
+      <div class="seg"><label><input type="radio" name="plan" value="postpaid" ${!pre ? "checked" : ""}/> Pascabayar (tagihan bulanan)</label>
+        <label><input type="radio" name="plan" value="prepaid" ${pre ? "checked" : ""}/> Prabayar (token)</label></div>
+      <label>Sensor yang dipakai</label><select name="meter_id">${meters}</select>
+      <div class="row2"><div class="only-post"><label>Batas biaya per bulan (Rp)</label><input name="budget" type="number" min="0" step="1000" value="${Number(c.budget) || ""}" placeholder="misal 300000" /></div>
+        <div class="only-post"><label>Peringatan pertama di (%)</label><input name="warn_pct" type="number" min="1" max="100" value="${c.warn_pct}" /></div>
+        <div class="only-pre"><label>Peringatan jika token di bawah (kWh)</label><input name="low_kwh" type="number" min="0" step="1" value="${c.low_kwh}" /></div></div>
+      <p class="hint">Sensor kWh (misal PZEM-004T, nilai <i>energy</i>) paling akurat. Sensor W juga bisa, pemakaiannya dihitung dari daya × waktu.</p>
+      <div class="footer"><button class="btn primary">Simpan</button></div></form></details>`;
+  const form = $("#bill-form");
+  const syncPlan = () => form.classList.toggle("pre", form.plan.value === "prepaid");
+  syncPlan();
+  form.onchange = syncPlan;
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(form);
+    const patch = { plan: f.get("plan"), meter_id: f.get("meter_id"), warn_pct: Number(f.get("warn_pct")) || 80, low_kwh: Number(f.get("low_kwh")) || 0, budget: Number(f.get("budget")) || 0 };
+    try { await app.store.saveEnergyConfig(patch); toast("Pengaturan energi disimpan"); renderBill(sensors); } catch (err) { alertMsg(err.message); }
+  };
+  $("#tok-add")?.addEventListener("click", async () => {
+    const r = await openDialog(`<h2>Isi token listrik</h2>
+      <p class="hint">Masukkan jumlah <b>kWh yang tertera di struk</b> (paling akurat, karena sudah dipotong pajak dan biaya admin). Kalau tidak ada, isi nominal Rupiah dan kWh diperkirakan dari tarif ${fmtRp(s.tariff)}/kWh.</p>
+      <div class="row2"><div><label>kWh di struk</label><input name="kwh" type="number" min="0" step="0.01" placeholder="misal 66,7" autofocus /></div>
+        <div><label>atau nominal (Rp)</label><input name="rupiah" type="number" min="0" step="1000" placeholder="misal 100000" /></div></div>
+      <p class="hint">Jumlah ini <b>ditambahkan</b> ke sisa saldo sekarang (${fmtNum(Math.max(0, s.prepaid?.remaining_kwh ?? 0), 1)} kWh).</p>
+      <div class="footer"><button class="btn" value="cancel" formnovalidate>Batal</button><button class="btn primary" value="ok">Tambahkan</button></div>`,
+      (fd) => app.store.topupToken({ kwh: Number(fd.get("kwh")) || undefined, rupiah: Number(fd.get("rupiah")) || undefined }));
+    if (r) { toast(`Token ditambahkan, saldo ${fmtNum(r.prepaid?.remaining_kwh, 1)} kWh`); renderBill(sensors); }
+  });
+  $("#tok-cal")?.addEventListener("click", async () => {
+    const r = await openDialog(`<h2>Samakan dengan meteran</h2>
+      <p class="hint">Lihat angka sisa kWh di layar meteran PLN Anda, lalu ketik di bawah. Saldo di aplikasi akan diganti dengan angka ini.</p>
+      <label>Sisa kWh di meteran</label><input name="kwh" type="number" min="0" step="0.01" required autofocus value="${s.prepaid ? Math.max(0, s.prepaid.remaining_kwh).toFixed(1) : ""}" />
+      <div class="footer"><button class="btn" value="cancel" formnovalidate>Batal</button><button class="btn primary" value="ok">Simpan</button></div>`,
+      (fd) => app.store.calibrateToken(Number(fd.get("kwh"))));
+    if (r) { toast("Saldo token disamakan dengan meteran"); renderBill(sensors); }
+  });
+}
+
+// ---------- Zigbee ----------
+const ZB_BINARY = { contact: ["door", "Pintu"], occupancy: ["motion", "Gerak"], presence: ["motion", "Kehadiran"], water_leak: ["leak", "Kebocoran air"], smoke: ["smoke", "Asap"], vibration: ["vibration", "Getaran"], gas: ["smoke", "Gas"] };
+const ZB_NUMERIC = { temperature: "Suhu", humidity: "Kelembapan", pressure: "Tekanan udara", illuminance: "Cahaya", illuminance_lux: "Cahaya", power: "Daya", energy: "Energi", voltage: "Tegangan", current: "Arus",
+  battery: "Baterai", co2: "CO₂", pm25: "PM2.5", voc: "VOC", soil_moisture: "Kelembapan tanah" };
+const zbPretty = (z) => (/^0x[0-9a-f]+$/i.test(z.friendly_name) ? z.definition?.description || z.friendly_name : z.friendly_name.replace(/[_/]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()));
+
+// Ubah "exposes" Zigbee2MQTT menjadi perangkat yang bisa ditambahkan ke dashboard.
+function zigbeeEntities(z, base) {
+  const t = `${base}/${z.friendly_name}`;
+  const common = { preset: "zigbee2mqtt", zigbee: z.friendly_name, state_topic: t, availability_topic: `${t}/availability` };
+  const out = [];
+  const walk = (list, parent) => {
+    for (const e of list || []) {
+      if (e.features) { if (["switch", "light", "lock", "fan"].includes(e.type)) walk(e.features, e.type); continue; }
+      const settable = (e.access & 2) === 2;
+      const ep = e.endpoint ? ` ${e.endpoint}` : "";
+      if (e.type === "binary" && e.name === "state" && settable) {
+        out.push({ key: e.property, kind: "switch", label: (parent === "light" ? "Lampu" : "Saklar") + ep,
+          config: { ...common, value_path: e.property, command_topic: `${t}/set`, command_template: `{"${e.property}":"{{value}}"}`,
+            payload_on: String(e.value_on ?? "ON"), payload_off: String(e.value_off ?? "OFF"), icon: parent === "light" ? "lightbulb" : "powerPlug" } });
+      } else if (e.type === "binary" && !settable && ZB_BINARY[e.name]) {
+        out.push({ key: e.property, kind: "binary_sensor", label: ZB_BINARY[e.name][1] + ep,
+          config: { ...common, value_path: e.property, value_on: String(e.value_on), device_class: ZB_BINARY[e.name][0] } });
+      } else if (e.type === "numeric" && !settable && ZB_NUMERIC[e.name]) {
+        out.push({ key: e.property, kind: "sensor", label: ZB_NUMERIC[e.name] + ep, config: { ...common, value_path: e.property, unit: e.unit || "" } });
+      }
+    }
+  };
+  walk(z.definition?.exposes);
+  return out;
+}
+
+let zbTimer = null;
+async function zigbeePage() {
+  page().innerHTML = `<div class="page-head"><div><h1>Zigbee</h1><p class="hint">Sensor pintu, sensor gerak, smart plug, dan perangkat Zigbee lain lewat Zigbee2MQTT.</p></div>
+    <div class="row-actions"><label class="hint" for="zb-dash">Pasang kartu di</label><select id="zb-dash"><option value="">Jangan pasang</option>${app.dashboards.map((d) => opt(d.id, d.name, app.zbDash ?? app.dashboards[0]?.id)).join("")}</select></div></div>
+    <div id="zb-body"><span class="hint">Memuat…</span></div>`;
+  $("#zb-dash").onchange = (e) => (app.zbDash = e.target.value);
+  zigbeeRefresh();
+}
+
+async function zigbeeRefresh() {
+  const body = $("#zb-body");
+  if (!body) return;
+  let z;
+  try { z = await app.store.zigbeeStatus(); } catch (e) { body.innerHTML = `<div class="empty-card">${esc(e.message)}</div>`; return; }
+  if (!$("#zb-body")) return;
+  clearInterval(zbTimer);
+  const online = z.bridge === "online";
+  const left = z.permit_join_end ? Math.max(0, Math.round((z.permit_join_end - Date.now()) / 1000)) : 0;
+  const guide = `<div class="card-static settings"><h2>${svgIcon("zigbee")} Cara memasang</h2><ol class="hint">
+      <li>Beli dongle USB Zigbee, misalnya <b>Sonoff ZBDongle-P</b> atau <b>ZBDongle-E</b>, lalu colokkan ke PC.</li>
+      <li>Cek nama port-nya (Linux: <code>ls /dev/serial/by-id/</code>, biasanya <code>/dev/ttyUSB0</code> atau <code>/dev/ttyACM0</code>). Sesuaikan di <code>docker-compose.yml</code> dan <code>zigbee2mqtt/configuration.yaml</code>. Untuk ZBDongle-E, ubah <code>adapter</code> menjadi <code>ember</code>.</li>
+      <li>Jalankan <code>docker compose --profile zigbee up -d</code>.</li>
+      <li>Buka halaman ini lagi, tekan <b>Mulai pairing</b>, lalu tekan tombol reset di sensor Zigbee sampai lampunya berkedip.</li>
+      <li>Perangkat yang bergabung muncul di bawah. Ganti namanya dulu bila perlu, lalu tekan <b>Tambahkan</b>.</li></ol></div>`;
+  const added = (name) => [...app.devices.values()].filter((d) => d.config?.zigbee === name);
+  const devs = (z.devices || []).map((zd) => {
+    const ents = zigbeeEntities(zd, z.base_topic || "zigbee2mqtt");
+    const have = added(zd.friendly_name);
+    const todo = ents.filter((e) => !have.some((d) => d.config.value_path === e.config.value_path));
+    const def = zd.definition || {};
+    return `<div class="card-static zb-dev" data-zb="${esc(zd.friendly_name)}">
+      <div class="m-state"><div class="m-shape ${have.length ? "active" : ""}" style="--rgb:${COLORS.yellow}">${svgIcon(ents[0]?.kind === "binary_sensor" ? (BINARY_CLASSES[ents[0].config.device_class] || BINARY_CLASSES.generic)[2] : ents[0]?.kind === "switch" ? "powerPlug" : ents[0]?.config.value_path === "temperature" ? "thermometer" : "zigbee")}</div>
+        <div class="m-info"><div class="m-primary wrap">${esc(zbPretty(zd))} <code class="zb-name">${esc(zd.friendly_name)}</code></div>
+          <div class="m-secondary wrap">${esc([def.vendor, def.model, def.description].filter(Boolean).join(" · ") || "Perangkat belum dikenali")}${zd.power_source ? " · " + esc(zd.power_source === "Battery" ? "Baterai" : "Listrik") : ""}${zd.interview_state && zd.interview_state !== "SUCCESSFUL" ? " · sedang dikenali…" : ""}</div></div></div>
+      <div class="zb-ents">${ents.map((e) => {
+        const done = have.find((d) => d.config.value_path === e.config.value_path);
+        return `<span class="m-chip ${done ? "active" : ""}" style="--rgb:${COLORS[done ? "green" : "grey"]}">${svgIcon(done ? "check" : e.kind === "switch" ? "toggleSwitch" : e.kind === "binary_sensor" ? "motionSensor" : "gauge")}<span>${esc(e.label)}</span></span>`;
+      }).join("") || `<span class="hint">Tidak ada nilai yang bisa dipakai otomatis. Tambahkan manual lewat preset Zigbee2MQTT.</span>`}</div>
+      <div class="footer"><button class="btn small danger" data-zb-remove>Keluarkan</button><button class="btn small" data-zb-rename>${svgIcon("renameBox")} Ganti nama</button>
+        <button class="btn small primary" data-zb-add ${todo.length ? "" : "disabled"}>${todo.length ? `Tambahkan ${todo.length} perangkat` : "Sudah ditambahkan"}</button></div></div>`;
+  }).join("");
+  $("#zb-body").innerHTML = `${z.simulated ? `<p class="note-box">Mode demo: Zigbee disimulasikan. Tekan <b>Mulai pairing</b>, lalu tunggu sebentar sampai sensor gerak baru bergabung.</p>` : ""}
+    <div class="card-static zb-status"><div class="m-state"><div class="m-shape ${online ? "active" : ""}" style="--rgb:${COLORS[online ? "green" : "red"]}">${svgIcon("zigbee")}</div>
+      <div class="m-info"><div class="m-primary">${!z.mqtt ? "MQTT belum diatur" : z.bridge == null ? "Zigbee2MQTT belum terdeteksi" : online ? "Zigbee2MQTT terhubung" : "Zigbee2MQTT offline"}</div>
+        <div class="m-secondary">${z.version ? "Versi " + esc(z.version) + " · " : ""}${(z.devices || []).length} perangkat · topic ${esc(z.base_topic || "zigbee2mqtt")}</div></div></div>
+      <div class="footer">${z.permit_join ? `<span class="pairing">${svgIcon("accessPoint")} Pairing aktif <b id="zb-left">${left}</b> detik</span><button class="btn" id="zb-stop">Hentikan</button>`
+        : `<button class="btn primary" id="zb-pair" ${online ? "" : "disabled"}>${svgIcon("plus")} Mulai pairing (2 menit)</button>`}</div></div>
+    ${devs || (online ? `<div class="empty-card">Belum ada perangkat Zigbee. Tekan <b>Mulai pairing</b>, lalu reset sensor Anda.</div>` : "")}
+    ${online && (z.devices || []).length ? "" : guide}`;
+  $("#zb-pair")?.addEventListener("click", async () => { try { await app.store.zigbeePermitJoin(120); toast("Pairing dibuka 2 menit. Reset perangkat Zigbee sekarang."); zigbeeRefresh(); } catch (e) { alertMsg(e.message); } });
+  $("#zb-stop")?.addEventListener("click", async () => { try { await app.store.zigbeePermitJoin(0); zigbeeRefresh(); } catch (e) { alertMsg(e.message); } });
+  if (z.permit_join && left > 0) {
+    zbTimer = setInterval(() => {
+      const el = $("#zb-left");
+      if (!el) return clearInterval(zbTimer);
+      const n = Math.max(0, Math.round((z.permit_join_end - Date.now()) / 1000));
+      el.textContent = n;
+      if (n <= 0) { clearInterval(zbTimer); zigbeeRefresh(); }
+    }, 1000);
+  }
+  $("#zb-body").querySelectorAll(".zb-dev").forEach((card) => {
+    const zd = z.devices.find((x) => x.friendly_name === card.dataset.zb);
+    card.querySelector("[data-zb-rename]").onclick = async () => {
+      const to = await openDialog(`<h2>Ganti nama perangkat Zigbee</h2>
+        <p class="hint">Nama ini dipakai di topic MQTT. Pakai huruf kecil dan garis bawah, misal <code>sensor_pintu_dapur</code>. Perangkat yang sudah ditambahkan ikut disesuaikan.</p>
+        <label>Nama baru</label><input name="to" required value="${esc(zd.friendly_name)}" autofocus />
+        <div class="footer"><button class="btn" value="cancel" formnovalidate>Batal</button><button class="btn primary" value="ok">Simpan</button></div>`, (fd) => fd.get("to").trim());
+      if (!to || to === zd.friendly_name) return;
+      try { await app.store.zigbeeRename(zd.friendly_name, to); for (const d of await app.store.listDevices()) app.devices.set(d.id, d); toast("Nama diganti"); setTimeout(zigbeeRefresh, 600); } catch (e) { alertMsg(e.message); }
+    };
+    card.querySelector("[data-zb-remove]").onclick = async () => {
+      const ok = await openDialog(`<h2>Keluarkan ${esc(zbPretty(zd))}?</h2><p class="hint">Perangkat akan dikeluarkan dari jaringan Zigbee. Untuk memakainya lagi, lakukan pairing ulang. Perangkat di dashboard tidak dihapus otomatis.</p>
+        <div class="footer"><button class="btn" value="cancel" formnovalidate>Batal</button><button class="btn danger" value="ok">Keluarkan</button></div>`, () => true);
+      if (!ok) return;
+      try { await app.store.zigbeeRemove(zd.friendly_name); toast("Perangkat dikeluarkan"); setTimeout(zigbeeRefresh, 600); } catch (e) { alertMsg(e.message); }
+    };
+    card.querySelector("[data-zb-add]").onclick = async (ev) => {
+      ev.target.disabled = true;
+      try {
+        const base = zbPretty(zd);
+        const ents = zigbeeEntities(zd, z.base_topic || "zigbee2mqtt");
+        const have = [...app.devices.values()].filter((d) => d.config?.zigbee === zd.friendly_name);
+        const todo = ents.filter((e) => !have.some((d) => d.config.value_path === e.config.value_path));
+        const created = [];
+        for (const e of todo) {
+          // Nilai utama memakai nama perangkat, nilai lain diberi akhiran (misal "Baterai").
+          const name = e === ents[0] ? base : `${base} ${e.label}`;
+          const d = await app.store.createDevice({ name, kind: e.kind, driver: "mqtt", config: e.config });
+          app.devices.set(d.id, d); created.push(d);
+        }
+        const dashId = $("#zb-dash")?.value;
+        const dash = app.dashboards.find((d) => d.id === dashId);
+        if (dash && created.length) {
+          const layout = dash.layout || [];
+          let y = layout.reduce((m, i) => Math.max(m, i.y + i.h), 0), x = 0;
+          for (const d of created) {
+            layout.push({ id: newId(), type: d.kind === "switch" ? "switch" : "sensor", deviceId: d.id, x, y, w: 3, h: 1 });
+            x += 3; if (x >= COLS) { x = 0; y += 1; }
+          }
+          dash.layout = layout;
+          await app.store.updateDashboard(dash.id, { layout });
+        }
+        toast(`${created.length} perangkat ditambahkan${dash ? " ke " + dash.name : ""}`);
+        zigbeeRefresh();
+      } catch (e) { alertMsg(e.message); ev.target.disabled = false; }
+    };
+  });
+}
+
 // ---------- Log ----------
-const LOG_KINDS = { "": "Semua", command: "Perintah", state: "Status perangkat", automation: "Otomasi", scene: "Scene", notify: "Notifikasi", auth: "Login", settings: "Pengaturan", device: "Perangkat", mode: "Mode rumah" };
-const LOG_ICON = { command: ["gestureTap", "blue"], state: ["toggleSwitch", "amber"], automation: ["robot", "purple"], scene: ["palette", "teal"], notify: ["bell", "orange"], auth: ["account", "green"], settings: ["cog", "grey"], device: ["devices", "cyan"], mode: ["homeAccount", "green"] };
+const LOG_KINDS = { "": "Semua", alert: "Peringatan", command: "Perintah", state: "Status perangkat", automation: "Otomasi", scene: "Scene", notify: "Notifikasi", energy: "Energi", zigbee: "Zigbee", backup: "Backup", auth: "Login", settings: "Pengaturan", device: "Perangkat", mode: "Mode rumah" };
+const LOG_ICON = { command: ["gestureTap", "blue"], state: ["toggleSwitch", "amber"], automation: ["robot", "purple"], scene: ["palette", "teal"], notify: ["bell", "orange"], auth: ["account", "green"], settings: ["cog", "grey"], device: ["devices", "cyan"], mode: ["homeAccount", "green"],
+  alert: ["alert", "red"], energy: ["lightningBolt", "amber"], zigbee: ["zigbee", "yellow"], backup: ["backupRestore", "blue-grey"] };
 function logRowHtml(l) {
   const [icon, color] = LOG_ICON[l.kind] || ["history", "grey"];
   return `<div class="log-row"><div class="m-shape small active" style="--rgb:${COLORS[color]}">${svgIcon(ICONS[icon] ? icon : "history")}</div>
@@ -501,6 +725,12 @@ async function settingsPage() {
       <p class="hint">Dipakai untuk menghitung biaya di halaman Energi. Bawaan: tarif PLN rumah tangga 1.300 VA ke atas.</p>
       <label>Rp per kWh</label><input name="tariff" type="number" step="0.01" value="${s.tariff}" />
       <div class="footer"><button class="btn primary">Simpan</button></div></form>
+
+    <div class="card-static settings"><h2>${svgIcon("backupRestore")} Backup dan restore</h2>
+      <p class="hint">Simpan semua perangkat, dashboard, otomasi, scene, dan pengaturan ke satu file. Berguna sebelum pindah PC, atau untuk memindahkan isi mode demo ke PC.
+        Riwayat sensor, log, akun login, saldo token listrik, dan token Telegram tidak ikut disimpan.</p>
+      <input type="file" id="restore-file" accept="application/json,.json" hidden />
+      <div class="footer"><button class="btn" id="btn-restore">${svgIcon("upload")} Pulihkan dari file</button><button class="btn primary" id="btn-backup">${svgIcon("download")} Unduh backup</button></div></div>
 
     <div class="card-static settings"><h2>${svgIcon("cellphoneArrowDown")} Pasang di HP</h2>
       <p class="hint">Dashboard bisa dipasang seperti aplikasi: tampil layar penuh dan punya ikon sendiri.</p>
@@ -557,6 +787,35 @@ async function settingsPage() {
   $("#set-tariff").onsubmit = async (e) => {
     e.preventDefault();
     try { await app.store.saveSettings({ tariff: Number(new FormData(e.target).get("tariff")) }); toast("Tarif disimpan"); } catch (err) { alertMsg(err.message); }
+  };
+  $("#btn-backup").onclick = async () => {
+    try {
+      const b = await app.store.backup();
+      const n = new Date(), pad = (x) => String(x).padStart(2, "0");
+      const stamp = `${n.getFullYear()}${pad(n.getMonth() + 1)}${pad(n.getDate())}-${pad(n.getHours())}${pad(n.getMinutes())}`;
+      const url = URL.createObjectURL(new Blob([JSON.stringify(b, null, 2)], { type: "application/json" }));
+      const a = Object.assign(document.createElement("a"), { href: url, download: `rumah-pintar-backup-${stamp}.json` });
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      toast("Backup diunduh");
+    } catch (err) { alertMsg(err.message); }
+  };
+  $("#btn-restore").onclick = () => $("#restore-file").click();
+  $("#restore-file").onchange = async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    let b;
+    try { b = JSON.parse(await file.text()); } catch { return alertMsg("File tidak bisa dibaca. Pastikan memilih file backup .json"); }
+    if (b?.format !== "rumah-pintar-backup") return alertMsg("Ini bukan file backup Rumah Pintar");
+    const n = (k) => (Array.isArray(b[k]) ? b[k].length : 0);
+    const ok = await openDialog(`<h2>Pulihkan backup?</h2>
+      <p class="hint">Dibuat ${b.created_at ? fmtTime(b.created_at) : "?"} dari ${b.source === "demo" ? "mode demo" : "server"}. Isinya:</p>
+      <ul class="hint"><li>${n("devices")} perangkat</li><li>${n("dashboards")} dashboard</li><li>${n("automations")} otomasi</li><li>${n("scenes")} scene</li></ul>
+      <p class="note-box">Semua perangkat, dashboard, otomasi, dan scene yang ada sekarang akan <b>diganti</b> dengan isi file ini. Unduh backup dulu kalau ragu.</p>
+      <div class="footer"><button class="btn" value="cancel" formnovalidate>Batal</button><button class="btn danger" value="ok">Ganti dengan backup</button></div>`, () => true);
+    if (!ok) return;
+    try { const r = await app.store.restore(b); toast(r.message || "Backup dipulihkan"); setTimeout(() => (location.hash = "#/", location.reload()), 800); } catch (err) { alertMsg(err.message); }
   };
   $("#btn-install").onclick = async () => {
     if (!window.deferredInstall) return;

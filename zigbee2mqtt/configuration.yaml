@@ -1,0 +1,26 @@
+# Konfigurasi Zigbee2MQTT untuk Rumah Pintar.
+# Dokumentasi lengkap: https://www.zigbee2mqtt.io/guide/configuration/
+mqtt:
+  base_topic: zigbee2mqtt
+  server: mqtt://mqtt:1883
+serial:
+  # Sesuaikan dengan port dongle (juga di docker-compose.yml bagian devices).
+  port: /dev/ttyUSB0
+  # Jenis chip dongle:
+  #   zstack = Sonoff ZBDongle-P, CC2652/CC1352
+  #   ember  = Sonoff ZBDongle-E, chip EFR32 (Silicon Labs)
+  adapter: zstack
+frontend:
+  enabled: true
+  port: 8080
+homeassistant:
+  enabled: false
+# Laporkan online/offline tiap perangkat (dipakai peringatan perangkat offline di Rumah Pintar).
+availability:
+  enabled: true
+advanced:
+  log_level: info
+  # Kunci jaringan dibuat acak saat pertama kali berjalan.
+  network_key: GENERATE
+  pan_id: GENERATE
+  ext_pan_id: GENERATE

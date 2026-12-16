@@ -314,3 +314,56 @@ body.locked .topbar, body.locked .tabs, body.locked #view-dashboard, body.locked
 .settings .btn svg, .footer .btn svg { width: 16px; height: 16px; vertical-align: -3px; }
 .cond-row input[type=time] { max-width: 120px; flex: 0 0 auto; }
 @media (max-width: 700px) { .mode-btn span { font-size: 12px; } .mode-btn { padding: 0 6px; gap: 4px; } .pray b { font-size: 12px; } }
+
+/* ---------- Peringatan offline / nilai tidak wajar ---------- */
+.m-state.offline { opacity: .55; }
+.m-state.offline .m-secondary { color: rgb(var(--c-red, 244,67,54)); font-weight: 500; }
+.m-state.alerting .m-secondary { color: rgb(244,67,54); font-weight: 500; }
+.m-state.alerting .m-shape { animation: pulse-red 1.6s ease-in-out infinite; }
+@keyframes pulse-red { 50% { box-shadow: 0 0 0 6px rgba(244,67,54,.18); } }
+.m-chip.offline { opacity: .5; }
+
+/* Bagian lipat di dialog dan kartu */
+.dlg-more { margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 4px 12px 10px; }
+.dlg-more summary { cursor: pointer; font-size: 13px; font-weight: 500; padding: 6px 0; display: flex; align-items: center; gap: 6px; list-style: none; }
+.dlg-more summary::-webkit-details-marker { display: none; }
+.dlg-more summary svg { width: 18px; height: 18px; color: var(--muted); }
+
+/* ---------- Tagihan / token listrik ---------- */
+.card-static.bill { padding: 16px 18px; }
+.bill-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.bill-head h2 { display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 500; margin: 0 0 8px; }
+.bill-head h2 svg { width: 22px; height: 22px; color: rgb(255,193,7); }
+.bill-main .m-primary.big { font-size: 26px; line-height: 34px; margin: 2px 0 8px; }
+.bill-main .m-primary.big small { font-size: 14px; color: var(--muted); font-weight: 400; }
+.bill-main .m-primary.big.danger { color: rgb(244,67,54); }
+.bill-main .m-secondary { white-space: normal; }
+.bill .footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+.bill .btn svg { width: 16px; height: 16px; vertical-align: -3px; }
+.meter { height: 10px; border-radius: 5px; background: rgba(var(--rgb-text), .08); overflow: hidden; margin: 4px 0 8px; }
+.meter i { display: block; height: 100%; background: rgb(76,175,80); border-radius: 5px; transition: width .4s; }
+.meter.warn i { background: rgb(255,152,0); }
+.meter.danger i { background: rgb(244,67,54); }
+.bill form label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+.bill form select { width: 100%; }
+.seg { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.seg label { margin: 0 !important; display: flex !important; align-items: center; gap: 6px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 18px; color: var(--text) !important; font-size: 13px !important; cursor: pointer; }
+.seg input { width: auto !important; margin: 0; }
+.seg label:has(input:checked) { border-color: var(--accent); background: rgba(33,150,243,.1); }
+#bill-form .only-pre { display: none; }
+#bill-form.pre .only-pre { display: block; }
+#bill-form.pre .only-post { display: none; }
+
+/* ---------- Zigbee ---------- */
+.zb-status, .zb-dev { padding: 14px 16px; }
+.zb-status .footer, .zb-dev .footer { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.zb-dev .footer .btn svg, .zb-status .footer .btn svg { width: 16px; height: 16px; vertical-align: -3px; }
+.zb-ents { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.zb-ents .m-chip { box-shadow: none; height: 30px; font-size: 12px; }
+.zb-ents .m-chip svg { width: 16px; height: 16px; }
+.zb-name { font-size: 11px; color: var(--muted); background: rgba(var(--rgb-text), .06); padding: 1px 6px; border-radius: 4px; margin-left: 4px; font-weight: 400; }
+.pairing { display: flex; align-items: center; gap: 6px; font-size: 13px; color: rgb(76,175,80); margin-right: auto; }
+.pairing svg { width: 20px; height: 20px; animation: pulse-green 1.2s ease-in-out infinite; }
+@keyframes pulse-green { 50% { opacity: .35; } }
+.btn:disabled { opacity: .5; cursor: default; }
+.m-primary.wrap, .m-secondary.wrap { white-space: normal; }

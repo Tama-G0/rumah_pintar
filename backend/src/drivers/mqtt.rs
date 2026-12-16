@@ -28,6 +28,7 @@ pub async fn start(s: AppState) {
                 Ok(Event::Incoming(Packet::ConnAck(_))) => {
                     tracing::info!("MQTT terhubung");
                     subscribe_all(&s).await;
+                    crate::zigbee::subscribe(&s).await;
                 }
                 Ok(Event::Incoming(Packet::Publish(p))) => {
                     let payload = String::from_utf8_lossy(&p.payload).to_string();
@@ -54,8 +55,8 @@ async fn subscribe_all(s: &AppState) {
 }
 
 pub async fn subscribe_device(s: &AppState, d: &Device) {
-    let Some(topic) = d.cfg_str("state_topic") else { return };
-    if let Some(c) = s.mqtt.read().await.as_ref() {
+    let Some(c) = s.mqtt.read().await.as_ref().cloned() else { return };
+    for topic in [d.cfg_str("state_topic"), d.cfg_str("availability_topic")].into_iter().flatten() {
         if let Err(e) = c.subscribe(topic, QoS::AtLeastOnce).await {
             tracing::warn!("gagal subscribe {topic}: {e}");
         }
@@ -63,6 +64,21 @@ pub async fn subscribe_device(s: &AppState, d: &Device) {
 }
 
 async fn handle_message(s: &AppState, topic: &str, payload: &str) {
+    if crate::zigbee::handle(s, topic, payload).await {
+        return;
+    }
+    let avail = sqlx::query_as::<_, Device>(
+        "SELECT * FROM devices WHERE driver='mqtt' AND config->>'availability_topic' = $1",
+    )
+    .bind(topic)
+    .fetch_all(&s.db)
+    .await
+    .unwrap_or_default();
+    for d in avail {
+        if let Some(online) = super::parse_availability(payload) {
+            s.set_available(&d, online, "status dari perangkat").await;
+        }
+    }
     let devices = sqlx::query_as::<_, Device>(
         "SELECT * FROM devices WHERE driver='mqtt' AND config->>'state_topic' = $1",
     )
@@ -75,6 +91,14 @@ async fn handle_message(s: &AppState, topic: &str, payload: &str) {
             let _ = s.apply_state(d.id, patch).await;
         }
     }
+}
+
+/// Kirim pesan MQTT bebas (dipakai Zigbee2MQTT bridge request).
+pub async fn publish(s: &AppState, topic: &str, payload: String) -> Result<()> {
+    let guard = s.mqtt.read().await;
+    let client = guard.as_ref().context("MQTT belum dikonfigurasi (set MQTT_HOST)")?;
+    client.publish(topic, QoS::AtLeastOnce, false, payload).await?;
+    Ok(())
 }
 
 pub async fn send(s: &AppState, d: &Device, patch: &Value) -> Result<Option<Device>> {

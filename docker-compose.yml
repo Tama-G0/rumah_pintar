@@ -32,6 +32,25 @@ services:
       - ./go2rtc:/config
     restart: unless-stopped
 
+  # Zigbee (opsional). Colokkan dongle USB Zigbee, cek nama port-nya (misal /dev/ttyUSB0 atau /dev/ttyACM0),
+  # atur zigbee2mqtt/configuration.yaml, lalu jalankan: docker compose --profile zigbee up -d
+  # Halaman Zigbee2MQTT sendiri ada di http://localhost:8081
+  zigbee2mqtt:
+    image: koenkk/zigbee2mqtt:2
+    profiles: ["zigbee"]
+    environment:
+      TZ: Asia/Jakarta
+    volumes:
+      - ./zigbee2mqtt:/app/data
+      - /run/udev:/run/udev:ro
+    devices:
+      - /dev/ttyUSB0:/dev/ttyUSB0
+    ports:
+      - "8081:8080"
+    depends_on:
+      - mqtt
+    restart: unless-stopped
+
   app:
     build:
       context: .

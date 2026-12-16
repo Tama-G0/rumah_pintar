@@ -4,7 +4,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 /// Jenis perangkat yang didukung dashboard.
-pub const KINDS: &[&str] = &["switch", "dimmer", "sensor", "camera"];
+/// `binary_sensor`: sensor dua keadaan (pintu, gerak, kebocoran air, asap).
+pub const KINDS: &[&str] = &["switch", "dimmer", "sensor", "binary_sensor", "camera"];
 /// Driver (cara berkomunikasi) yang didukung backend.
 /// `stream` dipakai kamera CCTV: stream diputar langsung oleh browser (MJPEG, HLS, go2rtc).
 pub const DRIVERS: &[&str] = &["virtual", "mqtt", "http", "stream"];
@@ -92,4 +93,5 @@ pub enum Event {
     Log { entry: LogEntry },
     Notification { message: String },
     ModeChanged { mode: String },
+    ZigbeeChanged,
 }

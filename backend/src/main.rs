@@ -1,6 +1,10 @@
 mod api;
 mod auth;
 mod automations;
+mod backup;
+mod energy;
+mod monitor;
+mod zigbee;
 mod drivers;
 mod notify;
 mod solar;
@@ -30,6 +34,8 @@ async fn main() -> anyhow::Result<()> {
     // Jalankan semua driver perangkat di background.
     drivers::start(app_state.clone()).await;
     automations::start(app_state.clone());
+    monitor::start(app_state.clone());
+    energy::start(app_state.clone());
 
     let static_dir = std::env::var("STATIC_DIR").unwrap_or_else(|_| "../frontend".into());
     let app = api::router(app_state)

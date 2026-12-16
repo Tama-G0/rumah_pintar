@@ -1,6 +1,6 @@
 // Service worker: aplikasi tetap terbuka saat jaringan putus (tampilan terakhir dari cache).
 // Strategi "network first": selalu ambil versi terbaru, cache hanya cadangan. Data /api tidak di-cache.
-const CACHE = "rumah-pintar-v8";
+const CACHE = "rumah-pintar-v9";
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(["./", "./index.html", "./manifest.webmanifest"])).then(() => self.skipWaiting()));

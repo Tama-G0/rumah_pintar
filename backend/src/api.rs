@@ -41,7 +41,17 @@ pub fn router(state: AppState) -> Router {
         .route("/api/scenes/{id}", put(update_scene).delete(delete_scene))
         .route("/api/scenes/{id}/run", post(run_scene))
         .route("/api/logs", get(logs))
-        .route("/api/energy/{id}", get(energy))
+        .route("/api/energy/summary", get(crate::energy::summary))
+        .route("/api/energy/config", put(crate::energy::save_config))
+        .route("/api/energy/topup", post(crate::energy::topup))
+        .route("/api/energy/calibrate", post(crate::energy::calibrate))
+        .route("/api/energy/{id}", get(crate::energy::report))
+        .route("/api/backup", get(crate::backup::export))
+        .route("/api/restore", post(crate::backup::restore))
+        .route("/api/zigbee", get(crate::zigbee::status))
+        .route("/api/zigbee/permit_join", post(crate::zigbee::permit_join))
+        .route("/api/zigbee/rename", post(crate::zigbee::rename))
+        .route("/api/zigbee/remove", post(crate::zigbee::remove))
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/notify/test", post(test_notify))
         .route("/api/mode", get(get_mode).put(put_mode))
@@ -71,10 +81,10 @@ impl<E: std::fmt::Display> From<E> for ApiError {
 
 type ApiResult<T> = Result<Json<T>, ApiError>;
 
-fn bad(msg: impl Into<String>) -> ApiError {
+pub(crate) fn bad(msg: impl Into<String>) -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, msg.into())
 }
-fn not_found() -> ApiError {
+pub(crate) fn not_found() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "perangkat tidak ditemukan".into())
 }
 
@@ -98,6 +108,7 @@ fn initial_state(kind: &str, config: &Value) -> Value {
     match kind {
         "switch" => json!({ "on": false }),
         "dimmer" => json!({ "on": false, "level": 0 }),
+        "binary_sensor" => json!({ "on": false }),
         "camera" => json!({}),
         _ => json!({ "value": null, "unit": config.get("unit").cloned().unwrap_or(json!("")) }),
     }
@@ -174,7 +185,7 @@ async fn command(
     Json(cmd): Json<Value>,
 ) -> ApiResult<Device> {
     let device = s.get_device(id).await?.ok_or_else(not_found)?;
-    if device.kind == "sensor" || device.kind == "camera" {
+    if matches!(device.kind.as_str(), "sensor" | "binary_sensor" | "camera") {
         return Err(bad("sensor dan kamera tidak bisa diberi perintah"));
     }
     if !cmd.is_object() {
@@ -486,58 +497,12 @@ async fn logs(State(s): State<AppState>, Query(q): Query<LogQuery>) -> ApiResult
     ))
 }
 
-// ---------- Energi ----------
-#[derive(Deserialize)]
-struct EnergyQuery {
-    days: Option<i32>,
-}
-
-/// Pemakaian per hari. Sensor daya (W) dihitung dengan integrasi waktu,
-/// sensor energi kumulatif (kWh) dihitung dari selisih nilai harian.
-async fn energy(State(s): State<AppState>, Path(id): Path<Uuid>, Query(q): Query<EnergyQuery>) -> ApiResult<Value> {
-    let d = s.get_device(id).await?.ok_or_else(not_found)?;
-    let days = q.days.unwrap_or(30).clamp(1, 366);
-    let tz = s.tz().name().to_string();
-    let unit = d.config.get("unit").and_then(Value::as_str).unwrap_or("").to_lowercase();
-    let sql = if unit == "kwh" {
-        "WITH pts AS (
-           SELECT recorded_at t, (value->>'value')::float8 v FROM device_history
-           WHERE device_id=$1 AND recorded_at > now() - make_interval(days => $2) AND jsonb_typeof(value->'value')='number')
-         SELECT to_char(date_trunc('day', t AT TIME ZONE $3), 'YYYY-MM-DD') AS day, max(v)-min(v) AS kwh
-         FROM pts GROUP BY 1 ORDER BY 1"
-    } else {
-        "WITH pts AS (
-           SELECT recorded_at t, (value->>'value')::float8 v,
-                  lag(recorded_at) OVER w pt, lag((value->>'value')::float8) OVER w pv
-           FROM device_history
-           WHERE device_id=$1 AND recorded_at > now() - make_interval(days => $2) AND jsonb_typeof(value->'value')='number'
-           WINDOW w AS (ORDER BY recorded_at))
-         SELECT to_char(date_trunc('day', t AT TIME ZONE $3), 'YYYY-MM-DD') AS day,
-                sum(pv * least(extract(epoch FROM t - pt), 900) / 3600.0) / 1000.0 AS kwh
-         FROM pts WHERE pt IS NOT NULL GROUP BY 1 ORDER BY 1"
-    };
-    let rows: Vec<(String, Option<f64>)> = sqlx::query_as(sql).bind(id).bind(days).bind(&tz).fetch_all(&s.db).await?;
-    let tariff = s.setting("tariff").await.and_then(|v| v.as_f64()).unwrap_or(DEFAULT_TARIFF);
-    let list: Vec<Value> = rows
-        .into_iter()
-        .map(|(day, kwh)| {
-            let kwh = kwh.unwrap_or(0.0).max(0.0);
-            json!({ "day": day, "kwh": kwh, "cost": kwh * tariff })
-        })
-        .collect();
-    let total: f64 = list.iter().filter_map(|r| r["kwh"].as_f64()).sum();
-    Ok(Json(json!({ "device": d.name, "tariff": tariff, "days": list, "total_kwh": total, "total_cost": total * tariff })))
-}
-
-/// Tarif listrik PLN rumah tangga 1.300 VA ke atas (Rp/kWh). Bisa diubah di Pengaturan.
-const DEFAULT_TARIFF: f64 = 1444.70;
-
 // ---------- Pengaturan ----------
 async fn get_settings(State(s): State<AppState>) -> ApiResult<Value> {
     Ok(Json(json!({
         "telegram_chat_id": s.setting_str("telegram_chat_id").await.unwrap_or_default(),
         "telegram_token_set": s.setting_str("telegram_token").await.is_some(),
-        "tariff": s.setting("tariff").await.and_then(|v| v.as_f64()).unwrap_or(DEFAULT_TARIFF),
+        "tariff": s.setting("tariff").await.and_then(|v| v.as_f64()).unwrap_or(crate::energy::DEFAULT_TARIFF),
         "timezone": s.tz().name(),
         "location": s.setting("location").await.unwrap_or(json!({ "lat": -6.2088, "lng": 106.8456, "city": "Jakarta" })),
         "home_mode": s.home_mode().await,
