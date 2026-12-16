@@ -145,27 +145,85 @@ function renderChips() {
   return `<div class="m-chips">${chips.join("") || '<span class="hint">Belum ada perangkat</span>'}</div>`;
 }
 
-function renderChart(dev) {
-  const pts = (app.history.get(dev.id) || [])
-    .map((h) => (dev.kind === "dimmer" ? h.value.level : h.value.value))
-    .filter((v) => typeof v === "number");
-  if (pts.length < 2) return `<span class="hint">Menunggu data…</span>`;
-  const min = Math.min(...pts), max = Math.max(...pts), span = max - min || 1;
-  const W = 300, H = 100;
-  const xy = pts.map((v, i) => [(i / (pts.length - 1)) * W, H - ((v - min) / span) * (H - 10) - 5]);
-  const line = xy.map((p) => p.join(",")).join(" ");
-  const area = `0,${H} ${line} ${W},${H}`;
-  const rgb = colorFor(dev);
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
-    <polygon points="${area}" fill="rgba(${rgb},0.15)"/>
-    <polyline points="${line}" fill="none" stroke="rgb(${rgb})" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+// Titik-titik grafik: [{v, t}] dari riwayat perangkat.
+function chartPoints(dev) {
+  return (app.history.get(dev.id) || [])
+    .map((h) => ({ v: dev.kind === "dimmer" ? h.value.level : h.value.value, t: h.recorded_at }))
+    .filter((p) => typeof p.v === "number");
 }
+const CH_W = 300, CH_H = 100;
+function chartY(v, min, span) { return CH_H - ((v - min) / span) * (CH_H - 10) - 5; }
+
+function renderChart(dev) {
+  const pts = chartPoints(dev);
+  if (pts.length < 2) return `<span class="hint">Menunggu data…</span>`;
+  const vals = pts.map((p) => p.v);
+  const min = Math.min(...vals), max = Math.max(...vals), span = max - min || 1;
+  const line = pts.map((p, i) => `${(i / (pts.length - 1)) * CH_W},${chartY(p.v, min, span)}`).join(" ");
+  const area = `0,${CH_H} ${line} ${CH_W},${CH_H}`;
+  const rgb = colorFor(dev);
+  return `<svg class="chart" viewBox="0 0 ${CH_W} ${CH_H}" preserveAspectRatio="none">
+    <polygon points="${area}" fill="rgba(${rgb},0.15)"/>
+    <polyline points="${line}" fill="none" stroke="rgb(${rgb})" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+    <div class="m-cursor hidden" style="--rgb:${rgb}"><div class="m-cursor-line"></div><div class="m-cursor-dot"></div><div class="m-tip"></div></div>`;
+}
+
+// Tooltip grafik: sorot dengan mouse atau sentuh dan geser jari di atas grafik.
+function showChartCursor(graph, ev) {
+  const card = graph.closest(".card");
+  const item = app.layout.find((i) => i.id === card.dataset.id);
+  const dev = app.devices.get(item?.deviceId);
+  const cursor = graph.querySelector(".m-cursor");
+  if (!dev || !cursor) return;
+  const pts = chartPoints(dev);
+  if (pts.length < 2) return;
+  const r = graph.getBoundingClientRect();
+  const frac = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
+  const idx = Math.round(frac * (pts.length - 1));
+  const vals = pts.map((p) => p.v);
+  const min = Math.min(...vals), span = Math.max(...vals) - min || 1;
+  const x = (idx / (pts.length - 1)) * r.width;
+  const y = (chartY(pts[idx].v, min, span) / CH_H) * r.height;
+  const unit = dev.kind === "dimmer" ? "%" : dev.state?.unit || dev.config?.unit || "";
+  const time = new Date(pts[idx].t).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  cursor.classList.remove("hidden");
+  cursor.querySelector(".m-cursor-line").style.left = x + "px";
+  const dot = cursor.querySelector(".m-cursor-dot");
+  dot.style.left = x + "px"; dot.style.top = y + "px";
+  const tip = cursor.querySelector(".m-tip");
+  tip.innerHTML = `<b>${Math.round(pts[idx].v * 10) / 10} ${esc(unit)}</b><span>${time}</span>`;
+  tip.style.left = Math.max(4, Math.min(r.width - tip.offsetWidth - 4, x - tip.offsetWidth / 2)) + "px";
+  tip.style.top = Math.max(0, y - tip.offsetHeight - 12) + "px";
+  card.classList.add("inspecting");
+}
+function hideChartCursor(graph) {
+  graph.querySelector(".m-cursor")?.classList.add("hidden");
+  const card = graph.closest(".card");
+  card.classList.remove("inspecting");
+  const item = app.layout.find((i) => i.id === card.dataset.id);
+  if (item) card.querySelector(".body").innerHTML = renderBody(item);
+}
+grid.addEventListener("pointermove", (e) => {
+  const graph = e.target.closest(".m-graph");
+  if (graph && !app.editing) showChartCursor(graph, e);
+});
+grid.addEventListener("pointerdown", (e) => {
+  const graph = e.target.closest(".m-graph");
+  if (graph && !app.editing) { if (e.pointerType !== "mouse") graph.releasePointerCapture?.(e.pointerId); showChartCursor(graph, e); }
+});
+grid.addEventListener("pointerout", (e) => {
+  const graph = e.target.closest(".m-graph");
+  if (graph && !graph.contains(e.relatedTarget)) {
+    // Di layar sentuh, biarkan angka terlihat sebentar setelah jari diangkat.
+    setTimeout(() => { if (!graph.matches(":hover")) hideChartCursor(graph); }, e.pointerType === "mouse" ? 0 : 1500);
+  }
+});
 
 function refreshDevice(id) {
   for (const item of app.layout) {
     if (item.deviceId !== id && item.type !== "chips") continue;
     const card = grid.querySelector(`.card[data-id="${item.id}"]`);
-    if (!card || card.classList.contains("sliding")) continue;
+    if (!card || card.classList.contains("sliding") || card.classList.contains("inspecting")) continue;
     card.querySelector(".body").innerHTML = renderBody(item);
   }
 }
