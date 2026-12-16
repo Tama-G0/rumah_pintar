@@ -8,8 +8,9 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">🏠 Rumah Pintar <span id="mode-badge" class="badge"></span></div>
+    <div class="brand"><span class="pi brand-icon" data-icon="home"></span>Rumah Pintar <span id="mode-badge" class="badge"></span></div>
     <div class="actions">
+      <button id="btn-theme" class="btn icon-btn" title="Ganti tema"></button>
       <button id="btn-devices" class="btn">Perangkat</button>
       <button id="btn-edit" class="btn primary">Edit dashboard</button>
     </div>
@@ -19,11 +20,12 @@
     <aside id="palette" class="palette hidden">
       <h3>Tambah kartu</h3>
       <p class="hint">Seret kartu ke dashboard.</p>
-      <div class="palette-item" data-type="switch">💡 Saklar</div>
-      <div class="palette-item" data-type="dimmer">🎚️ Dimmer</div>
-      <div class="palette-item" data-type="sensor">🌡️ Sensor</div>
-      <div class="palette-item" data-type="chart">📈 Grafik</div>
-      <div class="palette-item" data-type="label">🔤 Judul</div>
+      <div class="palette-item" data-type="switch"><span class="pi" data-icon="lightbulb"></span>Saklar</div>
+      <div class="palette-item" data-type="dimmer"><span class="pi" data-icon="lightbulbGroup"></span>Lampu + slider</div>
+      <div class="palette-item" data-type="sensor"><span class="pi" data-icon="thermometer"></span>Sensor</div>
+      <div class="palette-item" data-type="chart"><span class="pi" data-icon="chartLine"></span>Grafik</div>
+      <div class="palette-item" data-type="chips"><span class="pi" data-icon="devices"></span>Chips ringkasan</div>
+      <div class="palette-item" data-type="label"><span class="pi" data-icon="home"></span>Judul</div>
       <p class="hint">Di mode edit: geser kartu untuk memindah, tarik pojok kanan bawah untuk mengubah ukuran.</p>
     </aside>
 
@@ -39,6 +41,7 @@
   <dialog id="dialog"><form method="dialog" id="dialog-form"></form></dialog>
 
   <script src="config.js"></script>
+  <script src="icons.js"></script>
   <script src="store.js"></script>
   <script src="app.js"></script>
 </body>

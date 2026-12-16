@@ -14,10 +14,19 @@ class DemoStore {
   constructor() {
     this.mode = "demo";
     this.listeners = new Set();
-    this.key = "rumah-pintar-demo-v1";
+    this.key = "rumah-pintar-demo-v2";
     const saved = JSON.parse(localStorage.getItem(this.key) || "null");
     this.data = saved || this.seed();
-    this.history = {};
+    this.hist = {};
+    // Isi riwayat awal supaya grafik langsung terlihat.
+    for (const d of this.data.devices.filter((x) => x.kind === "sensor")) {
+      const min = d.config.min ?? 20, max = d.config.max ?? 30;
+      let v = d.state.value ?? (min + max) / 2;
+      this.hist[d.id] = Array.from({ length: 40 }, (_, i) => {
+        v = Math.min(max, Math.max(min, v + (Math.random() * 2 - 1) * (max - min) * 0.06));
+        return { value: { value: Math.round(v * 10) / 10 }, recorded_at: new Date(Date.now() - (40 - i) * 3000).toISOString() };
+      });
+    }
     setInterval(() => this.tickSensors(), 3000);
   }
   seed() {
@@ -25,22 +34,29 @@ class DemoStore {
       id: uid(), name, kind, driver, config, state: initialState(kind, config),
       created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
     });
-    const lampu = mk("Lampu Ruang Tamu", "switch", "virtual");
-    const kipas = mk("Kipas Kamar", "switch", "mqtt", { preset: "tasmota", command_topic: "cmnd/kipas/POWER", state_topic: "stat/kipas/POWER" });
-    const dimmer = mk("Lampu Kamar (dimmer)", "dimmer", "virtual");
+    const lampu = mk("Lampu Ruang Tamu", "switch", "virtual", { icon: "lightbulb" });
+    const tv = mk("TV", "switch", "virtual", { icon: "television", color: "blue" });
+    const kipas = mk("Kipas Kamar", "switch", "mqtt", { preset: "tasmota", icon: "fan", command_topic: "cmnd/kipas/POWER", state_topic: "stat/kipas/POWER" });
+    const dimmer = mk("Lampu Kamar", "dimmer", "virtual", { icon: "lightbulbGroup" });
     const suhu = mk("Suhu Ruang Tamu", "sensor", "virtual", { unit: "°C", min: 24, max: 32 });
     const lembab = mk("Kelembapan", "sensor", "virtual", { unit: "%", min: 50, max: 80 });
+    const daya = mk("Pemakaian Listrik", "sensor", "virtual", { unit: "W", min: 120, max: 900 });
+    for (const s of [suhu, lembab, daya]) s.state.value = Math.round(((s.config.min + s.config.max) / 2) * 10) / 10;
+    lampu.state.on = true; dimmer.state = { on: true, level: 60 };
     return {
-      devices: [lampu, kipas, dimmer, suhu, lembab],
+      devices: [lampu, tv, kipas, dimmer, suhu, lembab, daya],
       layout: [
-        { id: uid(), type: "label", title: "Ruang Tamu", x: 0, y: 0, w: 6, h: 1 },
-        { id: uid(), type: "switch", deviceId: lampu.id, x: 0, y: 1, w: 3, h: 2 },
-        { id: uid(), type: "sensor", deviceId: suhu.id, x: 3, y: 1, w: 3, h: 2 },
-        { id: uid(), type: "chart", deviceId: suhu.id, x: 6, y: 1, w: 6, h: 3 },
-        { id: uid(), type: "label", title: "Kamar", x: 0, y: 4, w: 6, h: 1 },
-        { id: uid(), type: "dimmer", deviceId: dimmer.id, x: 0, y: 5, w: 4, h: 2 },
-        { id: uid(), type: "switch", deviceId: kipas.id, x: 4, y: 5, w: 3, h: 2 },
-        { id: uid(), type: "sensor", deviceId: lembab.id, x: 7, y: 5, w: 3, h: 2 },
+        { id: uid(), type: "label", title: "Selamat datang 👋", subtitle: "Rumah Pintar", x: 0, y: 0, w: 12, h: 1 },
+        { id: uid(), type: "chips", x: 0, y: 1, w: 12, h: 1 },
+        { id: uid(), type: "label", title: "Ruang Tamu", x: 0, y: 2, w: 12, h: 1 },
+        { id: uid(), type: "switch", deviceId: lampu.id, x: 0, y: 3, w: 3, h: 1 },
+        { id: uid(), type: "switch", deviceId: tv.id, x: 3, y: 3, w: 3, h: 1 },
+        { id: uid(), type: "sensor", deviceId: suhu.id, x: 0, y: 4, w: 3, h: 1 },
+        { id: uid(), type: "sensor", deviceId: lembab.id, x: 3, y: 4, w: 3, h: 1 },
+        { id: uid(), type: "chart", deviceId: daya.id, x: 6, y: 3, w: 6, h: 3 },
+        { id: uid(), type: "label", title: "Kamar", x: 0, y: 6, w: 12, h: 1 },
+        { id: uid(), type: "dimmer", deviceId: dimmer.id, x: 0, y: 7, w: 6, h: 2 },
+        { id: uid(), type: "switch", deviceId: kipas.id, x: 6, y: 7, w: 3, h: 1 },
       ],
     };
   }
@@ -68,8 +84,8 @@ class DemoStore {
     const d = this.data.devices.find((x) => x.id === id);
     if (!d) return;
     Object.assign(d.state, patch); d.updated_at = new Date().toISOString();
-    (this.history[id] ||= []).push({ value: patch, recorded_at: d.updated_at });
-    if (this.history[id].length > 60) this.history[id].shift();
+    (this.hist[id] ||= []).push({ value: patch, recorded_at: d.updated_at });
+    if (this.hist[id].length > 60) this.hist[id].shift();
     this.save(); this.emit({ type: "device_updated", device: structuredClone(d) });
     return d;
   }
@@ -84,7 +100,7 @@ class DemoStore {
     // Di mode demo, perangkat MQTT/HTTP hanya disimulasikan.
     return this.applyState(id, patch);
   }
-  async history(id) { return structuredClone(this.history[id] || []); }
+  async history(id) { return structuredClone(this.hist[id] || []); }
   async getLayout() { return structuredClone(this.data.layout); }
   async saveLayout(layout) { this.data.layout = structuredClone(layout); this.save(); }
   tickSensors() {

@@ -1,7 +1,7 @@
 // Dashboard drag and drop. Tanpa framework, tanpa build step.
 const COLS = 12;
-const ROW = 90;
-const GAP = 12;
+const ROW = 64;
+const GAP = 10;
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -11,12 +11,48 @@ const app = { store: null, devices: new Map(), layout: [], editing: false, histo
 const grid = $("#grid");
 
 const TYPE_INFO = {
-  switch: { label: "Saklar", kinds: ["switch", "dimmer"], w: 3, h: 2 },
-  dimmer: { label: "Dimmer", kinds: ["dimmer"], w: 4, h: 2 },
-  sensor: { label: "Sensor", kinds: ["sensor"], w: 3, h: 2 },
+  switch: { label: "Saklar", kinds: ["switch", "dimmer"], w: 3, h: 1 },
+  dimmer: { label: "Lampu + slider", kinds: ["dimmer"], w: 4, h: 2 },
+  sensor: { label: "Sensor", kinds: ["sensor"], w: 3, h: 1 },
   chart: { label: "Grafik", kinds: ["sensor", "dimmer"], w: 6, h: 3 },
-  label: { label: "Judul", kinds: [], w: 6, h: 1 },
+  chips: { label: "Chips ringkasan", kinds: [], w: 12, h: 1 },
+  label: { label: "Judul", kinds: [], w: 12, h: 1 },
 };
+
+// Palet warna (sama dengan nilai default Mushroom / Material).
+const COLORS = {
+  red: "244,67,54", pink: "233,30,99", purple: "146,107,199", indigo: "63,81,181", blue: "33,150,243",
+  "light-blue": "3,169,244", cyan: "0,188,212", teal: "0,150,136", green: "76,175,80", "light-green": "139,195,74",
+  lime: "205,220,57", yellow: "255,235,59", amber: "255,193,7", orange: "255,152,0", "deep-orange": "255,111,34",
+  brown: "121,85,72", grey: "158,158,158", "blue-grey": "96,125,139",
+};
+const ICON_CHOICES = ["lightbulb", "lightbulbGroup", "powerPlug", "power", "fan", "airConditioner", "television", "toggleSwitch",
+  "door", "thermometer", "waterPercent", "flash", "gauge", "leaf", "home"];
+
+const svgIcon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${(window.ICONS || {})[name] || ICONS.home}"/></svg>`;
+
+function iconFor(dev) {
+  if (dev.config?.icon) return dev.config.icon;
+  if (dev.kind !== "sensor") return "lightbulb";
+  const u = (dev.config?.unit || "").toLowerCase();
+  if (u.includes("°") || u === "c") return "thermometer";
+  if (u === "%") return "waterPercent";
+  if (u === "w" || u === "kwh" || u === "v" || u === "a") return "flash";
+  return "gauge";
+}
+function colorFor(dev) {
+  if (dev.config?.color && COLORS[dev.config.color]) return COLORS[dev.config.color];
+  const icon = iconFor(dev);
+  return COLORS[{ thermometer: "deep-orange", waterPercent: "blue", flash: "amber", gauge: "teal", fan: "cyan", airConditioner: "light-blue" }[icon] || "amber"];
+}
+function fmtValue(dev) {
+  const s = dev.state || {};
+  if (dev.kind === "switch") return s.on ? "Nyala" : "Mati";
+  if (dev.kind === "dimmer") return s.on ? `${s.level ?? 0}%` : "Mati";
+  const v = typeof s.value === "number" ? (Math.round(s.value * 10) / 10).toString() : esc(s.value ?? "–");
+  return `${v} ${esc(s.unit || dev.config?.unit || "")}`.trim();
+}
+const isActive = (dev) => (dev.kind === "sensor" ? dev.state?.value != null : !!dev.state?.on);
 
 // ---------- Geometri grid ----------
 function colWidth() { return (grid.clientWidth - GAP * (COLS - 1)) / COLS; }
@@ -61,35 +97,52 @@ function renderCard(item) {
   el.className = "card " + item.type;
   el.dataset.id = item.id;
   Object.entries(cellToPx(item)).forEach(([k, v]) => (el.style[k] = v + "px"));
-  const dev = app.devices.get(item.deviceId);
-  const title = item.type === "label" ? "" : esc(item.title || dev?.name || "Perangkat");
   el.innerHTML = `
-    <div class="title"><span>${title}</span>
-      <span class="tools"><button class="tool" data-act="edit" title="Ubah">✏️</button><button class="tool" data-act="del" title="Hapus">🗑️</button></span>
-    </div>
-    <div class="body">${renderBody(item, dev)}</div>
+    <div class="tools"><button class="tool" data-act="edit" title="Ubah">${svgIcon("pencil")}</button><button class="tool" data-act="del" title="Hapus">${svgIcon("delete")}</button></div>
+    <div class="body">${renderBody(item)}</div>
     <div class="resize"></div>`;
   return el;
 }
 
-function renderBody(item, dev) {
-  if (item.type === "label") return esc(item.title || "Judul");
-  if (!dev) return `<div class="missing">Perangkat belum dipilih atau sudah dihapus</div>`;
-  const s = dev.state || {};
+// Baris ikon bulat + nama + status, seperti "state item" di Mushroom.
+function stateItem(dev, title, toggleable) {
+  return `<div class="m-state" ${toggleable ? 'data-act="toggle"' : ""}>
+    <div class="m-shape ${isActive(dev) ? "active" : ""}" style="--rgb:${colorFor(dev)}">${svgIcon(iconFor(dev))}</div>
+    <div class="m-info"><div class="m-primary">${esc(title)}</div><div class="m-secondary">${fmtValue(dev)}</div></div>
+  </div>`;
+}
+
+function renderBody(item) {
+  if (item.type === "label") {
+    return `<div class="m-title">${esc(item.title || "Judul")}</div>${item.subtitle ? `<div class="m-subtitle">${esc(item.subtitle)}</div>` : ""}`;
+  }
+  if (item.type === "chips") return renderChips();
+  const dev = app.devices.get(item.deviceId);
+  if (!dev) return `<div class="m-state"><div class="m-shape missing">${svgIcon("home")}</div><div class="m-info"><div class="m-primary">Perangkat tidak ditemukan</div><div class="m-secondary">Klik ubah di mode edit</div></div></div>`;
+  const title = item.title || dev.name;
   switch (item.type) {
     case "switch":
-      return `<span class="big">${s.on ? "Nyala" : "Mati"}</span><button class="toggle ${s.on ? "on" : ""}" data-act="toggle"></button>`;
-    case "dimmer":
-      return `<div class="dim-wrap"><div><span class="big">${s.level ?? 0}</span><span class="unit">%</span></div>
-        <input type="range" min="0" max="100" value="${s.level ?? 0}" data-act="level" /></div>`;
-    case "sensor": {
-      const v = typeof s.value === "number" ? s.value.toFixed(1) : esc(s.value ?? "–");
-      return `<span class="big">${v}</span><span class="unit">${esc(s.unit || dev.config?.unit || "")}</span>`;
+      return stateItem(dev, title, true);
+    case "dimmer": {
+      const level = dev.state?.on ? dev.state?.level ?? 0 : 0;
+      return stateItem(dev, title, true) + `<div class="m-actions">
+        <div class="m-slider" data-act="level" style="--rgb:${colorFor(dev)}"><div class="m-slider-fill" style="width:${level}%"></div></div></div>`;
     }
+    case "sensor":
+      return stateItem(dev, title, false);
     case "chart":
-      return renderChart(dev);
+      return stateItem(dev, title, false) + `<div class="m-graph">${renderChart(dev)}</div>`;
   }
   return "";
+}
+
+function renderChips() {
+  const chips = [...app.devices.values()].map((d) => {
+    const on = isActive(d);
+    return `<button class="m-chip ${on ? "active" : ""}" style="--rgb:${colorFor(d)}" ${d.kind !== "sensor" ? `data-act="chip-toggle" data-dev="${d.id}"` : ""} title="${esc(d.name)}">
+      ${svgIcon(iconFor(d))}<span>${d.kind === "sensor" ? fmtValue(d) : esc(d.name)}</span></button>`;
+  });
+  return `<div class="m-chips">${chips.join("") || '<span class="hint">Belum ada perangkat</span>'}</div>`;
 }
 
 function renderChart(dev) {
@@ -99,20 +152,21 @@ function renderChart(dev) {
   if (pts.length < 2) return `<span class="hint">Menunggu data…</span>`;
   const min = Math.min(...pts), max = Math.max(...pts), span = max - min || 1;
   const W = 300, H = 100;
-  const d = pts.map((v, i) => `${(i / (pts.length - 1)) * W},${H - ((v - min) / span) * (H - 10) - 5}`).join(" ");
-  return `<div class="chart-wrap"><span class="chart-max">${max.toFixed(1)}</span><span class="chart-min">${min.toFixed(1)}</span>
-    <svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
-    <polyline points="${d}" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg></div>`;
+  const xy = pts.map((v, i) => [(i / (pts.length - 1)) * W, H - ((v - min) / span) * (H - 10) - 5]);
+  const line = xy.map((p) => p.join(",")).join(" ");
+  const area = `0,${H} ${line} ${W},${H}`;
+  const rgb = colorFor(dev);
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+    <polygon points="${area}" fill="rgba(${rgb},0.15)"/>
+    <polyline points="${line}" fill="none" stroke="rgb(${rgb})" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
 }
 
 function refreshDevice(id) {
   for (const item of app.layout) {
-    if (item.deviceId !== id) continue;
+    if (item.deviceId !== id && item.type !== "chips") continue;
     const card = grid.querySelector(`.card[data-id="${item.id}"]`);
-    if (!card) continue;
-    const body = card.querySelector(".body");
-    if (body.contains(document.activeElement) && document.activeElement.type === "range") continue;
-    body.innerHTML = renderBody(item, app.devices.get(id));
+    if (!card || card.classList.contains("sliding")) continue;
+    card.querySelector(".body").innerHTML = renderBody(item);
   }
 }
 
@@ -135,18 +189,37 @@ grid.addEventListener("click", async (e) => {
     if (res) { Object.assign(item, res); render(); saveLayout(); }
   } else if (act === "toggle" && !app.editing) {
     const dev = app.devices.get(item.deviceId);
-    sendCommand(dev, { on: !dev.state.on });
+    if (dev) sendCommand(dev, { on: !dev.state.on });
+  } else if (act === "chip-toggle" && !app.editing) {
+    const dev = app.devices.get(btn.dataset.dev);
+    if (dev) sendCommand(dev, { on: !dev.state.on });
   }
 });
-grid.addEventListener("change", (e) => {
-  if (e.target.dataset.act !== "level") return;
-  const item = app.layout.find((i) => i.id === e.target.closest(".card").dataset.id);
-  sendCommand(app.devices.get(item.deviceId), { level: Number(e.target.value) });
-  e.target.blur();
-});
-grid.addEventListener("input", (e) => {
-  if (e.target.dataset.act !== "level") return;
-  e.target.closest(".dim-wrap").querySelector(".big").textContent = e.target.value;
+// Slider gaya Mushroom: tekan/geser di mana saja pada bar.
+grid.addEventListener("pointerdown", (e) => {
+  const slider = e.target.closest('.m-slider');
+  if (!slider || app.editing) return;
+  const card = slider.closest(".card");
+  const item = app.layout.find((i) => i.id === card.dataset.id);
+  const fill = slider.querySelector(".m-slider-fill");
+  const secondary = card.querySelector(".m-secondary");
+  const pct = (ev) => { const r = slider.getBoundingClientRect(); return Math.round(Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * 100); };
+  let value = pct(e);
+  const show = () => { fill.style.width = value + "%"; secondary.textContent = value ? value + "%" : "Mati"; };
+  card.classList.add("sliding");
+  slider.setPointerCapture(e.pointerId);
+  show();
+  const move = (ev) => { value = pct(ev); show(); };
+  const up = () => {
+    slider.removeEventListener("pointermove", move);
+    slider.removeEventListener("pointerup", up);
+    slider.removeEventListener("pointercancel", up);
+    card.classList.remove("sliding");
+    sendCommand(app.devices.get(item.deviceId), { level: value });
+  };
+  slider.addEventListener("pointermove", move);
+  slider.addEventListener("pointerup", up);
+  slider.addEventListener("pointercancel", up);
 });
 
 async function sendCommand(dev, cmd) {
@@ -206,7 +279,7 @@ document.querySelectorAll(".palette-item").forEach((p) => {
     e.preventDefault();
     const type = p.dataset.type, info = TYPE_INFO[type];
     const ghost = document.createElement("div");
-    ghost.className = "ghost"; ghost.textContent = p.textContent;
+    ghost.className = "ghost"; ghost.innerHTML = p.innerHTML;
     document.body.appendChild(ghost);
     const preview = document.createElement("div");
     preview.className = "drop-preview hidden";
@@ -258,14 +331,16 @@ function openDialog(html, onSubmit) {
     dialog.showModal();
   });
 }
-function alertMsg(msg) { console.warn(msg); const t = document.createElement("div"); t.className = "ghost"; t.style.cssText = "left:50%;bottom:20px;transform:translateX(-50%);background:var(--danger)"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 4000); }
+function alertMsg(msg) { console.warn(msg); const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 4000); }
 
 async function pickDeviceDialog(type, existing = {}) {
   const info = TYPE_INFO[type];
+  if (type === "chips") return {};
   if (type === "label") {
     return openDialog(`<h2>Judul</h2><label>Teks</label><input name="title" required value="${esc(existing.title || "")}" autofocus />
+      <label>Subjudul (opsional)</label><input name="subtitle" value="${esc(existing.subtitle || "")}" />
       <div class="footer"><button class="btn" value="cancel" formnovalidate>Batal</button><button class="btn primary" value="ok">Simpan</button></div>`,
-      (fd) => ({ title: fd.get("title") }));
+      (fd) => ({ title: fd.get("title"), subtitle: fd.get("subtitle") || undefined }));
   }
   const options = [...app.devices.values()].filter((d) => info.kinds.includes(d.kind));
   const html = `<h2>Kartu ${info.label}</h2>
@@ -329,6 +404,10 @@ async function deviceFormDialog(dev, defaultKind = "switch") {
       <div><label id="ask-label">Topic / IP</label><input name="target" placeholder="lalu klik Isi otomatis" /></div>
     </div>
     <button class="btn small" value="fill" formnovalidate style="margin-top:8px">Isi otomatis dari preset</button>
+    <div class="row">
+      <div><label>Ikon</label><select name="cfg_icon"><option value="">Otomatis</option>${ICON_CHOICES.map((i) => `<option ${i === d.config.icon ? "selected" : ""}>${i}</option>`).join("")}</select></div>
+      <div><label>Warna</label><select name="cfg_color"><option value="">Otomatis</option>${Object.keys(COLORS).map((c) => `<option ${c === d.config.color ? "selected" : ""}>${c}</option>`).join("")}</select></div>
+    </div>
     <div id="fields">${fieldHtml(d.driver, d.kind, d.config)}</div>
     <p class="note">Driver <b>virtual</b> untuk uji coba tanpa hardware. <b>mqtt</b> untuk ESP32, Tasmota, ESPHome, Zigbee2MQTT. <b>http</b> untuk Shelly atau perangkat ber-URL.
       ${app.store.mode === "demo" ? "<br>Mode demo: perangkat MQTT/HTTP hanya disimulasikan di browser." : ""}</p>
@@ -385,6 +464,7 @@ async function devicesDialog() {
 }
 
 // ---------- Mulai ----------
+document.querySelectorAll(".pi[data-icon]").forEach((el) => (el.innerHTML = svgIcon(el.dataset.icon)));
 $("#btn-edit").onclick = () => {
   app.editing = !app.editing;
   $("#btn-edit").textContent = app.editing ? "Selesai" : "Edit dashboard";
@@ -392,6 +472,15 @@ $("#btn-edit").onclick = () => {
   render();
 };
 $("#btn-devices").onclick = devicesDialog;
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  $("#btn-theme").innerHTML = svgIcon(t === "dark" ? "whiteBalanceSunny" : "weatherNight");
+}
+applyTheme(localStorage.getItem("rumah-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+$("#btn-theme").onclick = () => {
+  const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  localStorage.setItem("rumah-theme", t); applyTheme(t);
+};
 window.addEventListener("resize", () => render());
 
 async function loadHistory(id) {

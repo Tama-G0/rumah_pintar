@@ -3,6 +3,7 @@
 Aplikasi home automation buatan sendiri: dashboard web **drag and drop**, backend **Rust**, database **PostgreSQL**, dan dukungan banyak jenis perangkat.
 
 ## Fitur
+- **Tampilan bergaya Mushroom**: kartu dengan ikon bulat berwarna, slider lebar untuk dimmer, chips ringkasan, judul, dan grafik. Tersedia tema terang dan gelap. Desainnya terinspirasi [lovelace-mushroom](https://github.com/piitaya/lovelace-mushroom) (Apache 2.0); kodenya ditulis ulang tanpa Home Assistant. Ikon dari [Material Design Icons](https://pictogrammers.com/library/mdi/).
 - **Dashboard drag and drop**: klik *Edit dashboard*, seret kartu (Saklar, Dimmer, Sensor, Grafik, Judul) dari panel kiri, geser untuk memindah, tarik pojok kanan bawah untuk mengubah ukuran. Layout tersimpan otomatis.
 - **Banyak jenis perangkat** lewat driver:
   | Driver | Cocok untuk | Preset di form |
@@ -16,7 +17,7 @@ Aplikasi home automation buatan sendiri: dashboard web **drag and drop**, backen
 
 ## Struktur
 ```
-frontend/   HTML + CSS + JavaScript murni (tanpa build step)
+frontend/   HTML + CSS + JavaScript murni (tanpa build step), icons.js berisi ikon MDI
 backend/    Rust (Axum, sqlx, rumqttc)
   migrations/  skema PostgreSQL
   src/drivers/ virtual, mqtt, http  ← tambahkan driver baru di sini
