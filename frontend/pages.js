@@ -43,11 +43,51 @@ function renderTabs() {
       ${active && app.editing ? `<button class="tab-edit" data-dash-edit="${esc(d.id)}" title="Ubah halaman">${svgIcon("pencil")}</button>` : ""}</a>`;
   }).join("");
   const add = app.editing ? `<button class="tab add" id="tab-add" title="Tambah halaman">${svgIcon("plus")}</button>` : "";
-  const sections = SECTIONS.map(([v, icon, label]) => `<a class="tab section ${app.view === v ? "active" : ""}" href="#/${v}" title="${label}">${svgIcon(icon)}<span>${label}</span></a>`).join("");
-  nav.innerHTML = `<div class="tabs-group">${dashTabs}${add}</div><div class="tabs-group right">${sections}</div>`;
+  // Di halaman selain dashboard, tampilkan judul halaman itu di bar atas.
+  const sec = SECTIONS.find(([v]) => v === app.view);
+  nav.innerHTML = `<div class="tabs-group">${dashTabs}${add}</div>${sec ? `<div class="tabs-group right"><span class="tab active">${svgIcon(sec[1])}<span>${sec[2]}</span></span></div>` : ""}`;
   $("#tab-add")?.addEventListener("click", () => dashboardDialog());
   nav.querySelectorAll("[data-dash-edit]").forEach((b) => b.addEventListener("click", (e) => { e.preventDefault(); dashboardDialog(b.dataset.dashEdit); }));
+  renderDrawer();
 }
+
+// ---------- Menu samping (dibuka lewat ikon rumah) ----------
+function renderDrawer() {
+  const dr = $("#drawer");
+  if (!dr) return;
+  const item = (href, icon, label, active) => `<a class="drawer-item ${active ? "active" : ""}" href="${href}">${svgIcon(icon)}<span>${esc(label)}</span></a>`;
+  dr.innerHTML = `<div class="drawer-head"><div class="m-shape active" style="--rgb:${COLORS["light-blue"]}">${svgIcon("home")}</div>
+      <div class="m-info"><div class="m-primary">Rumah Pintar</div><div class="m-secondary">${app.store?.mode === "demo" ? "Mode demo" : app.user ? "Masuk sebagai " + esc(app.user) : "Server"}</div></div>
+      <button class="tool" id="drawer-close" title="Tutup">${svgIcon("close")}</button></div>
+    <div class="drawer-label">Dashboard</div>
+    ${app.dashboards.map((d) => item("#/d/" + encodeURIComponent(d.id), d.icon || "home", d.name, app.view === "dash" && d.id === app.dashId)).join("")}
+    <div class="drawer-label">Menu</div>
+    ${SECTIONS.map(([v, icon, label]) => item("#/" + v, icon, label, app.view === v)).join("")}
+    <div class="drawer-label">Lainnya</div>
+    <button class="drawer-item" id="drawer-devices">${svgIcon("devices")}<span>Perangkat</span></button>`;
+  $("#drawer-close").onclick = closeDrawer;
+  $("#drawer-devices").onclick = () => { closeDrawer(); devicesDialog(); };
+  dr.querySelectorAll("a").forEach((a) => a.addEventListener("click", closeDrawer));
+}
+function openDrawer() {
+  renderDrawer();
+  document.body.classList.add("drawer-open");
+  $("#drawer").setAttribute("aria-hidden", "false");
+}
+function closeDrawer() {
+  document.body.classList.remove("drawer-open");
+  $("#drawer").setAttribute("aria-hidden", "true");
+}
+$("#btn-menu").addEventListener("click", () => (document.body.classList.contains("drawer-open") ? closeDrawer() : openDrawer()));
+$("#drawer-backdrop").addEventListener("click", closeDrawer);
+document.addEventListener("keydown", (e) => e.key === "Escape" && closeDrawer());
+// Geser ke kiri untuk menutup menu di HP.
+(() => {
+  let x0 = null;
+  const dr = $("#drawer");
+  dr.addEventListener("touchstart", (e) => (x0 = e.touches[0].clientX), { passive: true });
+  dr.addEventListener("touchend", (e) => { if (x0 !== null && x0 - e.changedTouches[0].clientX > 60) closeDrawer(); x0 = null; });
+})();
 
 async function dashboardDialog(id) {
   const d = app.dashboards.find((x) => x.id === id) || { name: "", icon: "home" };

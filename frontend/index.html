@@ -11,11 +11,11 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="icons/icon-192.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="style.css?v=6" />
+  <link rel="stylesheet" href="style.css?v=7" />
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="pi brand-icon" data-icon="home"></span><span class="brand-name">Rumah Pintar</span> <span id="mode-badge" class="badge"></span></div>
+    <div class="brand"><button id="btn-menu" class="brand-btn" title="Menu" aria-label="Buka menu"><span class="pi brand-icon" data-icon="home"></span></button><span class="brand-name">Rumah Pintar</span> <span id="mode-badge" class="badge"></span></div>
     <div class="actions">
       <button id="btn-theme" class="btn icon-btn" title="Ganti tema"></button>
       <button id="btn-devices" class="btn">Perangkat</button>
@@ -23,6 +23,8 @@
     </div>
   </header>
   <nav id="tabs" class="tabs"></nav>
+  <div id="drawer-backdrop" class="drawer-backdrop"></div>
+  <aside id="drawer" class="drawer" aria-hidden="true"></aside>
 
   <div class="layout" id="view-dashboard">
     <aside id="palette" class="palette hidden">
@@ -53,11 +55,11 @@
   <!-- Dialog umum -->
   <dialog id="dialog"><form method="dialog" id="dialog-form"></form></dialog>
 
-  <script src="config.js?v=6"></script>
-  <script src="icons.js?v=6"></script>
-  <script src="store.js?v=6"></script>
-  <script src="camera.js?v=6"></script>
-  <script src="app.js?v=6"></script>
-  <script src="pages.js?v=6"></script>
+  <script src="config.js?v=7"></script>
+  <script src="icons.js?v=7"></script>
+  <script src="store.js?v=7"></script>
+  <script src="camera.js?v=7"></script>
+  <script src="app.js?v=7"></script>
+  <script src="pages.js?v=7"></script>
 </body>
 </html>

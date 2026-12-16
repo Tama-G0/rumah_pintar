@@ -16,6 +16,25 @@ svg { fill: currentColor; }
 .topbar { display: flex; justify-content: space-between; align-items: center; padding: 10px 20px; background: var(--topbar); backdrop-filter: blur(10px); position: sticky; top: 0; z-index: 20; }
 .brand { font-weight: 500; font-size: 18px; display: flex; align-items: center; gap: 8px; }
 .brand-icon svg { width: 24px; height: 24px; color: var(--accent); display: block; }
+.brand-btn { width: 40px; height: 40px; border-radius: 50%; border: none; background: rgba(var(--rgb-accent), .12); cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; transition: background .15s, transform .15s; }
+.brand-btn:hover { background: rgba(var(--rgb-accent), .22); }
+.brand-btn:active { transform: scale(.94); }
+body.drawer-open .brand-btn { background: var(--accent); }
+body.drawer-open .brand-btn svg { color: #fff; }
+
+/* Menu samping */
+.drawer { position: fixed; top: 0; left: 0; bottom: 0; width: min(290px, 85vw); z-index: 60; background: var(--card); border-right: 1px solid var(--line); box-shadow: none; visibility: hidden; transform: translateX(-105%); transition: transform .25s ease, visibility .25s; overflow-y: auto; padding: 12px 10px calc(16px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 2px; }
+body.drawer-open .drawer { transform: none; visibility: visible; box-shadow: 0 0 40px rgba(0,0,0,.25); }
+.drawer-backdrop { position: fixed; inset: 0; z-index: 55; background: rgba(0,0,0,.4); opacity: 0; pointer-events: none; transition: opacity .25s; }
+body.drawer-open .drawer-backdrop { opacity: 1; pointer-events: auto; }
+.drawer-head { display: flex; align-items: center; gap: 12px; padding: 6px 6px 14px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
+.drawer-head .m-info { flex: 1; }
+.drawer-label { font-size: 11px; font-weight: 600; letter-spacing: .8px; text-transform: uppercase; color: var(--muted); padding: 14px 12px 6px; }
+.drawer-item { display: flex; align-items: center; gap: 14px; padding: 11px 12px; border-radius: 12px; color: var(--text); text-decoration: none; font: inherit; font-size: 14px; font-weight: 500; background: none; border: none; cursor: pointer; text-align: left; width: 100%; }
+.drawer-item svg { width: 22px; height: 22px; color: var(--muted); flex: none; }
+.drawer-item:hover { background: rgba(var(--rgb-text), .05); }
+.drawer-item.active { background: rgba(var(--rgb-accent), .14); color: var(--accent); }
+.drawer-item.active svg { color: var(--accent); }
 .badge { font-size: 11px; font-weight: 500; padding: 4px 10px; border-radius: 12px; background: rgba(var(--rgb-text), .06); color: var(--muted); }
 .badge.demo { background: rgba(255,152,0,.15); color: rgb(255,152,0); }
 .badge.server { background: rgba(76,175,80,.15); color: rgb(76,175,80); }
