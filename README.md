@@ -17,6 +17,16 @@ Aplikasi home automation buatan sendiri: dashboard web **drag and drop**, backen
 - **Riwayat sensor** disimpan di PostgreSQL untuk grafik.
 - **Mode demo**: kalau tidak ada backend (misalnya di GitHub Pages), semua data disimpan di browser.
 
+## Fitur lanjutan
+- **Otomasi**: aturan "jika ... maka ...". Trigger: status perangkat (misal suhu > 30 °C) atau jam tertentu per hari. Aksi: kendalikan perangkat, jalankan scene, kirim notifikasi (bisa dengan foto CCTV), atau tunggu beberapa detik.
+- **Scene**: kumpulan aksi sekali ketuk (Tidur, Pergi, Pulang). Bisa dipasang sebagai kartu di dashboard.
+- **Beberapa halaman dashboard**: tab di atas (Beranda, Keamanan, dll). Di mode edit, tekan + untuk menambah halaman dan ikon pensil untuk mengubah atau menghapusnya.
+- **Login**: akun admin dibuat saat pertama kali membuka aplikasi di PC. Password di-hash Argon2, sesi berlaku 30 hari.
+- **Notifikasi Telegram**: atur token bot dan chat id di Pengaturan.
+- **Energi**: kWh per hari dan perkiraan biaya (Rp) dari sensor daya (W) atau meter kumulatif (kWh). Tarif bisa diubah.
+- **Log kejadian**: siapa menyalakan apa, otomasi yang berjalan, login, dan lain-lain.
+- **PWA**: bisa dipasang di HP seperti aplikasi (Android: menu Instal aplikasi, iPhone: Tambahkan ke Layar Utama).
+
 ## Struktur
 ```
 frontend/   HTML + CSS + JavaScript murni (tanpa build step), icons.js berisi ikon MDI
@@ -58,6 +68,8 @@ DATABASE_URL=postgres://user:pass@localhost/rumah MQTT_HOST=localhost cargo run 
 | `MQTT_HOST`, `MQTT_PORT` | – , `1883` | aktifkan driver MQTT |
 | `MQTT_USER`, `MQTT_PASSWORD` | – | jika broker memakai login |
 | `HTTP_POLL_SECONDS` | `10` | interval polling perangkat HTTP |
+| `TIMEZONE` | `Asia/Jakarta` | zona waktu untuk otomasi jam dan laporan energi |
+| `AUTH_DISABLED` | – | isi `true` untuk mematikan login (hanya untuk uji coba lokal) |
 
 ## CCTV
 Browser tidak bisa memutar RTSP secara langsung, jadi kamera RTSP dilewatkan ke **go2rtc** (sudah ada di `docker-compose.yml`):
@@ -86,7 +98,14 @@ Catatan: di GitHub Pages (https) browser memblokir kamera lokal `http://`, jadi 
 | POST | `/api/devices/{id}/command` | body `{"on":true}` atau `{"level":70}` |
 | GET | `/api/devices/{id}/history` | 200 data terakhir |
 | GET/PUT | `/api/dashboard` | layout dashboard |
+| GET/POST, PUT/DELETE | `/api/dashboards`, `/api/dashboards/{id}` | halaman dashboard |
+| GET/POST, PUT/DELETE | `/api/automations`, `/api/automations/{id}` | otomasi (`POST .../run` untuk uji) |
+| GET/POST, PUT/DELETE | `/api/scenes`, `/api/scenes/{id}` | scene (`POST .../run` untuk menjalankan) |
+| GET | `/api/energy/{id}?days=30` | kWh dan biaya per hari |
+| GET | `/api/logs?limit=200&kind=` | log kejadian |
+| GET/PUT | `/api/settings` | Telegram dan tarif listrik |
+| POST | `/api/auth/setup`, `/api/auth/login`, `/api/auth/logout` | akun dan sesi |
 | GET | `/api/ws` | WebSocket event realtime |
 
-## Rencana berikutnya
-Otomasi (misal: jika suhu > 30 °C nyalakan kipas), login pengguna, beberapa halaman dashboard, dan driver tambahan.
+## Keamanan
+Jika dashboard ingin dibuka dari luar rumah, jangan buka port 8080 langsung ke internet. Pakai VPN seperti Tailscale atau WireGuard, atau Cloudflare Tunnel dengan HTTPS.

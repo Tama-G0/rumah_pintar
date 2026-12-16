@@ -2,21 +2,29 @@
 <html lang="id">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Rumah Pintar</title>
-  <link rel="stylesheet" href="style.css?v=5" />
+  <meta name="theme-color" content="#f4f5f7" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Rumah Pintar" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="style.css?v=6" />
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="pi brand-icon" data-icon="home"></span>Rumah Pintar <span id="mode-badge" class="badge"></span></div>
+    <div class="brand"><span class="pi brand-icon" data-icon="home"></span><span class="brand-name">Rumah Pintar</span> <span id="mode-badge" class="badge"></span></div>
     <div class="actions">
       <button id="btn-theme" class="btn icon-btn" title="Ganti tema"></button>
       <button id="btn-devices" class="btn">Perangkat</button>
-      <button id="btn-edit" class="btn primary">Edit dashboard</button>
+      <button id="btn-edit" class="btn primary">Edit<span class="long"> dashboard</span></button>
     </div>
   </header>
+  <nav id="tabs" class="tabs"></nav>
 
-  <div class="layout">
+  <div class="layout" id="view-dashboard">
     <aside id="palette" class="palette hidden">
       <h3>Tambah kartu</h3>
       <p class="hint">Seret kartu ke dashboard.</p>
@@ -24,27 +32,32 @@
       <div class="palette-item" data-type="dimmer"><span class="pi" data-icon="lightbulbGroup"></span>Lampu + slider</div>
       <div class="palette-item" data-type="sensor"><span class="pi" data-icon="thermometer"></span>Sensor</div>
       <div class="palette-item" data-type="camera"><span class="pi" data-icon="cctv"></span>CCTV</div>
+      <div class="palette-item" data-type="scene"><span class="pi" data-icon="palette"></span>Scene</div>
       <div class="palette-item" data-type="chart"><span class="pi" data-icon="chartLine"></span>Grafik</div>
       <div class="palette-item" data-type="chips"><span class="pi" data-icon="devices"></span>Chips ringkasan</div>
       <div class="palette-item" data-type="label"><span class="pi" data-icon="home"></span>Judul</div>
-      <p class="hint">Di mode edit: geser kartu untuk memindah, tarik pojok kanan bawah untuk mengubah ukuran.</p>
+      <p class="hint">Di mode edit: geser kartu untuk memindah, tarik pojok kanan bawah untuk mengubah ukuran. Tombol pensil di tab untuk mengganti nama halaman, tombol + untuk menambah halaman.</p>
     </aside>
 
     <main>
       <div id="grid" class="grid"></div>
       <div id="empty" class="empty hidden">
-        Dashboard masih kosong. Klik <b>Edit dashboard</b> lalu seret kartu dari panel kiri.
+        Halaman ini masih kosong. Klik <b>Edit dashboard</b> lalu seret kartu dari panel kiri.
       </div>
     </main>
   </div>
 
+  <div id="view-page" class="page hidden"></div>
+  <div id="view-login" class="login hidden"></div>
+
   <!-- Dialog umum -->
   <dialog id="dialog"><form method="dialog" id="dialog-form"></form></dialog>
 
-  <script src="config.js?v=5"></script>
-  <script src="icons.js?v=5"></script>
-  <script src="store.js?v=5"></script>
-  <script src="camera.js?v=5"></script>
-  <script src="app.js?v=5"></script>
+  <script src="config.js?v=6"></script>
+  <script src="icons.js?v=6"></script>
+  <script src="store.js?v=6"></script>
+  <script src="camera.js?v=6"></script>
+  <script src="app.js?v=6"></script>
+  <script src="pages.js?v=6"></script>
 </body>
 </html>

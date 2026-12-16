@@ -1,5 +1,8 @@
 mod api;
+mod auth;
+mod automations;
 mod drivers;
+mod notify;
 mod models;
 mod state;
 
@@ -25,6 +28,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Jalankan semua driver perangkat di background.
     drivers::start(app_state.clone()).await;
+    automations::start(app_state.clone());
 
     let static_dir = std::env::var("STATIC_DIR").unwrap_or_else(|_| "../frontend".into());
     let app = api::router(app_state)

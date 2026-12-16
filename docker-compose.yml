@@ -41,6 +41,7 @@ services:
       MQTT_HOST: mqtt
       MQTT_PORT: "1883"
       RUST_LOG: info
+      TIMEZONE: Asia/Jakarta
     ports:
       - "8080:8080"
     depends_on:

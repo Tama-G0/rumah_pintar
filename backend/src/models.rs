@@ -42,11 +42,52 @@ pub struct HistoryPoint {
     pub recorded_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct LogEntry {
+    pub id: i64,
+    pub ts: DateTime<Utc>,
+    pub kind: String,
+    pub message: String,
+    pub username: Option<String>,
+    pub device_id: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct Dashboard {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub position: i32,
+    pub layout: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct Automation {
+    pub id: Uuid,
+    pub name: String,
+    pub enabled: bool,
+    pub trigger: Value,
+    pub actions: Value,
+    pub last_run: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct Scene {
+    pub id: Uuid,
+    pub name: String,
+    pub icon: String,
+    pub color: String,
+    pub actions: Value,
+}
+
 /// Pesan yang dikirim ke browser lewat WebSocket.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     DeviceUpdated { device: Device },
     DeviceDeleted { id: Uuid },
-    DashboardUpdated { layout: Value },
+    DashboardUpdated { id: String, layout: Value },
+    DashboardsChanged,
+    Log { entry: LogEntry },
+    Notification { message: String },
 }

@@ -1,0 +1,438 @@
+// Navigasi, halaman Otomasi, Scene, Energi, Log, Pengaturan, Login, dan PWA.
+
+const PAGE_ICONS = ["home", "sofa", "bed", "silverwareForkKnife", "garage", "shieldHome", "cctv", "lightningBolt", "leaf", "movieOpen", "coffee"];
+const SCENE_ICONS = ["home", "weatherNight", "powerSleep", "door", "movieOpen", "coffee", "whiteBalanceSunny", "shieldHome", "lightbulbGroup", "fan"];
+const SECTIONS = [
+  ["automations", "robot", "Otomasi"],
+  ["scenes", "palette", "Scene"],
+  ["energy", "lightningBolt", "Energi"],
+  ["logs", "history", "Log"],
+  ["settings", "cog", "Pengaturan"],
+];
+const DAY_NAMES = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
+const fmtNum = (n, d = 1) => Number(n || 0).toLocaleString("id-ID", { maximumFractionDigits: d, minimumFractionDigits: 0 });
+const fmtRp = (n) => "Rp " + Math.round(n || 0).toLocaleString("id-ID");
+const fmtTime = (iso) => new Date(iso).toLocaleString("id-ID", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const page = () => $("#view-page");
+
+// ---------- Router ----------
+function route() {
+  const h = location.hash.replace(/^#\/?/, "");
+  const [view, id] = h.split("/");
+  const isDash = !view || view === "d";
+  if (!isDash && app.editing) setEditing(false);
+  app.view = isDash ? "dash" : view;
+  $("#view-dashboard").classList.toggle("hidden", !isDash);
+  page().classList.toggle("hidden", isDash);
+  $("#btn-edit").classList.toggle("hidden", !isDash);
+  renderTabs();
+  if (isDash) return showDashboard(id || app.dashboards[0]?.id);
+  const fn = { automations: automationsPage, scenes: scenesPage, energy: energyPage, logs: logsPage, settings: settingsPage }[view];
+  page().innerHTML = "";
+  (fn || (() => (location.hash = "#/")))();
+  window.scrollTo(0, 0);
+}
+window.addEventListener("hashchange", () => app.store && !$("#view-login").classList.contains("shown") && route());
+
+function renderTabs() {
+  const nav = $("#tabs");
+  if (!nav) return;
+  const dashTabs = app.dashboards.map((d) => {
+    const active = app.view === "dash" && d.id === app.dashId;
+    return `<a class="tab ${active ? "active" : ""}" href="#/d/${encodeURIComponent(d.id)}">${svgIcon(d.icon || "home")}<span>${esc(d.name)}</span>
+      ${active && app.editing ? `<button class="tab-edit" data-dash-edit="${esc(d.id)}" title="Ubah halaman">${svgIcon("pencil")}</button>` : ""}</a>`;
+  }).join("");
+  const add = app.editing ? `<button class="tab add" id="tab-add" title="Tambah halaman">${svgIcon("plus")}</button>` : "";
+  const sections = SECTIONS.map(([v, icon, label]) => `<a class="tab section ${app.view === v ? "active" : ""}" href="#/${v}" title="${label}">${svgIcon(icon)}<span>${label}</span></a>`).join("");
+  nav.innerHTML = `<div class="tabs-group">${dashTabs}${add}</div><div class="tabs-group right">${sections}</div>`;
+  $("#tab-add")?.addEventListener("click", () => dashboardDialog());
+  nav.querySelectorAll("[data-dash-edit]").forEach((b) => b.addEventListener("click", (e) => { e.preventDefault(); dashboardDialog(b.dataset.dashEdit); }));
+}
+
+async function dashboardDialog(id) {
+  const d = app.dashboards.find((x) => x.id === id) || { name: "", icon: "home" };
+  const res = await openDialog(`<h2>${id ? "Ubah" : "Tambah"} halaman</h2>
+    <label>Nama halaman</label><input name="name" required value="${esc(d.name)}" placeholder="misal: Kamar, Dapur, Keamanan" />
+    <label>Ikon</label><div class="icon-pick">${PAGE_ICONS.map((i) => `<label><input type="radio" name="icon" value="${i}" ${i === d.icon ? "checked" : ""}/>${svgIcon(i)}</label>`).join("")}</div>
+    <div class="footer">${id ? `<button class="btn danger" value="delete" formnovalidate>Hapus halaman</button>` : ""}
+      <button class="btn" value="cancel" formnovalidate>Batal</button><button class="btn primary" value="ok">Simpan</button></div>`,
+    (fd, action) => ({ action, name: fd.get("name"), icon: fd.get("icon") || "home" }));
+  if (!res) return;
+  try {
+    if (res.action === "delete") {
+      await app.store.deleteDashboard(id);
+      app.dashboards = await app.store.listDashboards();
+      location.hash = "#/d/" + app.dashboards[0].id;
+    } else if (id) {
+      Object.assign(d, await app.store.updateDashboard(id, { name: res.name, icon: res.icon }));
+    } else {
+      const nd = await app.store.createDashboard({ name: res.name, icon: res.icon });
+      app.dashboards = await app.store.listDashboards();
+      location.hash = "#/d/" + nd.id;
+    }
+    renderTabs();
+  } catch (e) { alertMsg(e.message); }
+}
+
+// ---------- Editor aksi (dipakai otomasi dan scene) ----------
+function controllable() { return [...app.devices.values()].filter((d) => d.kind === "switch" || d.kind === "dimmer"); }
+function cameras() { return [...app.devices.values()].filter((d) => d.kind === "camera"); }
+const opt = (v, label, sel) => `<option value="${esc(v)}" ${String(v) === String(sel) ? "selected" : ""}>${esc(label)}</option>`;
+
+function actionRowHtml(a = { type: "command" }) {
+  const t = a.type;
+  let fields = "";
+  if (t === "command") {
+    const mode = a.command?.level != null ? "level" : a.command?.on === false ? "off" : "on";
+    fields = `<select data-f="device_id">${controllable().map((d) => opt(d.id, d.name, a.device_id)).join("")}</select>
+      <select data-f="mode">${opt("on", "Nyalakan", mode)}${opt("off", "Matikan", mode)}${opt("level", "Atur level %", mode)}</select>
+      <input data-f="level" type="number" min="0" max="100" value="${a.command?.level ?? 50}" class="${mode === "level" ? "" : "hidden"}" />`;
+  } else if (t === "scene") {
+    fields = `<select data-f="scene_id">${app.scenes.map((s) => opt(s.id, s.name, a.scene_id)).join("")}</select>`;
+  } else if (t === "notify") {
+    fields = `<input data-f="message" value="${esc(a.message || "")}" placeholder="Pesan, boleh pakai {{device}} dan {{value}}" />
+      <select data-f="camera_id">${opt("", "Tanpa foto CCTV", a.camera_id)}${cameras().map((c) => opt(c.id, "Foto dari " + c.name, a.camera_id)).join("")}</select>`;
+  } else if (t === "delay") {
+    fields = `<input data-f="seconds" type="number" min="1" max="3600" value="${a.seconds ?? 10}" /><span class="hint">detik</span>`;
+  }
+  return `<div class="action-row">
+    <select data-f="type">${opt("command", "Perangkat", t)}${opt("scene", "Jalankan scene", t)}${opt("notify", "Kirim notifikasi", t)}${opt("delay", "Tunggu", t)}</select>
+    ${fields}<button type="button" class="tool" data-remove title="Hapus aksi">${svgIcon("close")}</button></div>`;
+}
+
+function mountActionEditor(box, actions) {
+  box.innerHTML = `<div class="action-list">${(actions.length ? actions : [{ type: "command" }]).map(actionRowHtml).join("")}</div>
+    <button type="button" class="btn small" data-add-action>${"+ Tambah aksi"}</button>`;
+  box.addEventListener("change", (e) => {
+    const row = e.target.closest(".action-row");
+    if (!row) return;
+    if (e.target.dataset.f === "type") row.outerHTML = actionRowHtml({ type: e.target.value });
+    else if (e.target.dataset.f === "mode") row.querySelector('[data-f="level"]').classList.toggle("hidden", e.target.value !== "level");
+  });
+  box.addEventListener("click", (e) => {
+    if (e.target.closest("[data-remove]")) e.target.closest(".action-row").remove();
+    if (e.target.closest("[data-add-action]")) box.querySelector(".action-list").insertAdjacentHTML("beforeend", actionRowHtml());
+  });
+}
+
+function collectActions(box) {
+  return [...box.querySelectorAll(".action-row")].map((row) => {
+    const f = (k) => row.querySelector(`[data-f="${k}"]`)?.value;
+    const type = f("type");
+    if (type === "command") {
+      const mode = f("mode");
+      const command = mode === "level" ? { level: Number(f("level")) } : { on: mode === "on" };
+      return { type, device_id: f("device_id"), command };
+    }
+    if (type === "scene") return { type, scene_id: f("scene_id") };
+    if (type === "notify") return { type, message: f("message"), camera_id: f("camera_id") || null };
+    return { type, seconds: Number(f("seconds")) };
+  }).filter((a) => (a.type !== "command" || a.device_id) && (a.type !== "scene" || a.scene_id));
+}
+
+function describeAction(a) {
+  const dn = (id) => app.devices.get(id)?.name || "perangkat terhapus";
+  if (a.type === "command") return a.command?.level != null ? `${dn(a.device_id)} ${a.command.level}%` : `${a.command?.on ? "Nyalakan" : "Matikan"} ${dn(a.device_id)}`;
+  if (a.type === "scene") return `Scene ${app.scenes.find((s) => s.id === a.scene_id)?.name || "?"}`;
+  if (a.type === "notify") return `Notifikasi "${a.message}"${a.camera_id ? " + foto" : ""}`;
+  if (a.type === "delay") return `Tunggu ${a.seconds} dtk`;
+  return a.type;
+}
+
+// ---------- Otomasi ----------
+const FIELD_LABEL = { value: "Nilai", on: "Nyala/Mati", level: "Level %" };
+const OPS = [[">", "lebih dari"], [">=", "minimal"], ["<", "kurang dari"], ["<=", "maksimal"], ["==", "sama dengan"], ["!=", "tidak sama dengan"]];
+
+function describeTrigger(t) {
+  if (t.type === "time") {
+    const days = t.days?.length ? t.days.map((d) => DAY_NAMES[d]).join(", ") : "setiap hari";
+    return `Jam ${t.at}, ${days}`;
+  }
+  const d = app.devices.get(t.device_id);
+  const val = t.field === "on" ? (t.value === true || t.value === "true" ? "nyala" : "mati") : `${t.value}${d?.state?.unit ? " " + d.state.unit : ""}`;
+  const op = OPS.find((o) => o[0] === t.op)?.[1] || t.op;
+  return `Jika ${d?.name || "perangkat terhapus"} ${t.field === "on" ? "menjadi" : op} ${val}`;
+}
+
+async function automationsPage() {
+  const list = await app.store.listAutomations();
+  page().innerHTML = `<div class="page-head"><div><h1>Otomasi</h1><p class="hint">Aturan "jika ... maka ..." yang berjalan otomatis.</p></div>
+    <button class="btn primary" id="auto-new">${"+ Otomasi baru"}</button></div>
+    <div class="list">${list.map((a) => `<div class="row-card" data-id="${a.id}">
+      <div class="m-state"><div class="m-shape ${a.enabled ? "active" : ""}" style="--rgb:${COLORS.purple}">${svgIcon(a.trigger.type === "time" ? "clockOutline" : "robot")}</div>
+        <div class="m-info"><div class="m-primary">${esc(a.name)}</div>
+        <div class="m-secondary wrap">${esc(describeTrigger(a.trigger))} → ${esc(a.actions.map(describeAction).join(", "))}</div>
+        <div class="m-secondary">${a.last_run ? "Terakhir jalan " + fmtTime(a.last_run) : "Belum pernah jalan"}</div></div></div>
+      <div class="row-actions">
+        <button class="tgl ${a.enabled ? "on" : ""}" data-toggle title="Aktif/nonaktif"></button>
+        <button class="btn small" data-run>${svgIcon("play")} Uji</button>
+        <button class="btn small" data-edit>Ubah</button>
+        <button class="btn small danger" data-del>Hapus</button></div></div>`).join("") || `<div class="empty-card">Belum ada otomasi. Contoh: nyalakan kipas jika suhu di atas 30 °C.</div>`}</div>`;
+  $("#auto-new").onclick = () => automationDialog();
+  page().querySelectorAll(".row-card").forEach((row) => {
+    const a = list.find((x) => x.id === row.dataset.id);
+    row.querySelector("[data-toggle]").onclick = async () => { await app.store.saveAutomation({ ...a, enabled: !a.enabled }); automationsPage(); };
+    row.querySelector("[data-run]").onclick = async () => { try { await app.store.runAutomation(a.id); toast(`Otomasi "${a.name}" diuji`); } catch (e) { alertMsg(e.message); } };
+    row.querySelector("[data-edit]").onclick = () => automationDialog(a);
+    row.querySelector("[data-del]").onclick = async () => { await app.store.deleteAutomation(a.id); automationsPage(); };
+  });
+}
+
+async function automationDialog(a) {
+  a = a ? structuredClone(a) : { name: "", enabled: true, trigger: { type: "state", field: "value", op: ">", value: 30 }, actions: [] };
+  const t = a.trigger;
+  const devs = [...app.devices.values()].filter((d) => d.kind !== "camera");
+  const p = openDialog(`<h2>${a.id ? "Ubah" : "Buat"} otomasi</h2>
+    <label>Nama</label><input name="name" required value="${esc(a.name)}" placeholder="misal: Kipas menyala saat panas" />
+    <h3>Jika</h3>
+    <select name="ttype">${opt("state", "Status perangkat berubah", t.type)}${opt("time", "Jam tertentu", t.type)}</select>
+    <div id="trig"></div>
+    <h3>Maka</h3>
+    <div id="acts"></div>
+    <label class="check"><input type="checkbox" name="enabled" ${a.enabled ? "checked" : ""}/> Aktif</label>
+    <div class="footer"><button class="btn" value="cancel" formnovalidate>Batal</button><button class="btn primary" value="ok">Simpan</button></div>`,
+    async (fd) => {
+      const ttype = fd.get("ttype");
+      let trigger;
+      if (ttype === "time") {
+        const days = fd.getAll("days").map(Number);
+        trigger = { type: "time", at: fd.get("at"), days: days.length === 7 ? [] : days };
+        if (!trigger.at) throw new Error("isi jamnya");
+      } else {
+        const field = fd.get("field");
+        let value = fd.get("value");
+        if (field === "on") value = value === "true";
+        else value = Number(value);
+        trigger = { type: "state", device_id: fd.get("device_id"), field, op: field === "on" ? "==" : fd.get("op"), value };
+      }
+      const saved = await app.store.saveAutomation({ ...a, name: fd.get("name"), enabled: fd.get("enabled") === "on", trigger, actions: collectActions($("#acts", dform)) });
+      return saved;
+    });
+  const renderTrig = () => {
+    const type = dform.ttype.value;
+    if (type === "time") {
+      const days = t.days?.length ? t.days : [0, 1, 2, 3, 4, 5, 6];
+      $("#trig", dform).innerHTML = `<div class="row"><div><label>Jam</label><input type="time" name="at" value="${esc(t.at || "18:00")}" /></div></div>
+        <label>Hari</label><div class="days">${DAY_NAMES.map((n, i) => `<label><input type="checkbox" name="days" value="${i}" ${days.includes(i) ? "checked" : ""}/>${n}</label>`).join("")}</div>`;
+      return;
+    }
+    const sel = dform.device_id?.value || t.device_id || devs[0]?.id;
+    const d = app.devices.get(sel);
+    const fields = d?.kind === "sensor" ? ["value"] : d?.kind === "dimmer" ? ["level", "on"] : ["on"];
+    const field = fields.includes(dform.field?.value) ? dform.field.value : fields.includes(t.field) ? t.field : fields[0];
+    $("#trig", dform).innerHTML = `<div class="row"><div><label>Perangkat</label><select name="device_id">${devs.map((x) => opt(x.id, x.name, sel)).join("")}</select></div>
+      <div><label>Data</label><select name="field">${fields.map((f) => opt(f, FIELD_LABEL[f], field)).join("")}</select></div></div>
+      ${field === "on" ? `<label>Menjadi</label><select name="value">${opt("true", "Nyala", String(t.value))}${opt("false", "Mati", String(t.value))}</select>`
+        : `<div class="row"><div><label>Kondisi</label><select name="op">${OPS.map(([o, l]) => opt(o, l, t.op)).join("")}</select></div>
+           <div><label>Nilai${d?.state?.unit ? " (" + esc(d.state.unit) + ")" : ""}</label><input type="number" step="any" name="value" value="${esc(typeof t.value === "number" ? t.value : 30)}" /></div></div>`}`;
+    dform.device_id.onchange = dform.field.onchange = renderTrig;
+  };
+  dform.ttype.onchange = renderTrig;
+  renderTrig();
+  mountActionEditor($("#acts", dform), a.actions);
+  if (await p) automationsPage();
+}
+
+// ---------- Scene ----------
+async function scenesPage() {
+  app.scenes = await app.store.listScenes();
+  page().innerHTML = `<div class="page-head"><div><h1>Scene</h1><p class="hint">Kumpulan aksi yang dijalankan sekali ketuk. Tambahkan kartu Scene ke dashboard lewat mode edit.</p></div>
+    <button class="btn primary" id="scene-new">${"+ Scene baru"}</button></div>
+    <div class="scene-grid">${app.scenes.map((s) => `<div class="row-card scene-card" data-id="${s.id}">
+      <div class="m-state" data-run><div class="m-shape active" style="--rgb:${COLORS[s.color] || COLORS.blue}">${svgIcon(s.icon || "home")}</div>
+        <div class="m-info"><div class="m-primary">${esc(s.name)}</div><div class="m-secondary wrap">${esc(s.actions.map(describeAction).join(", ") || "Tanpa aksi")}</div></div></div>
+      <div class="row-actions"><button class="btn small primary" data-run>${svgIcon("play")} Jalankan</button><button class="btn small" data-edit>Ubah</button><button class="btn small danger" data-del>Hapus</button></div>
+    </div>`).join("") || `<div class="empty-card">Belum ada scene. Contoh: "Tidur" untuk mematikan semua lampu.</div>`}</div>`;
+  $("#scene-new").onclick = () => sceneDialog();
+  page().querySelectorAll(".scene-card").forEach((row) => {
+    const s = app.scenes.find((x) => x.id === row.dataset.id);
+    row.querySelectorAll("[data-run]").forEach((b) => (b.onclick = async () => { try { await app.store.runScene(s.id); toast(`Scene "${s.name}" dijalankan`); } catch (e) { alertMsg(e.message); } }));
+    row.querySelector("[data-edit]").onclick = () => sceneDialog(s);
+    row.querySelector("[data-del]").onclick = async () => { await app.store.deleteScene(s.id); scenesPage(); };
+  });
+}
+
+async function sceneDialog(s) {
+  s = s ? structuredClone(s) : { name: "", icon: "home", color: "blue", actions: [] };
+  const p = openDialog(`<h2>${s.id ? "Ubah" : "Buat"} scene</h2>
+    <label>Nama</label><input name="name" required value="${esc(s.name)}" placeholder="misal: Tidur, Pergi, Nonton" />
+    <label>Ikon</label><div class="icon-pick">${SCENE_ICONS.map((i) => `<label><input type="radio" name="icon" value="${i}" ${i === s.icon ? "checked" : ""}/>${svgIcon(i)}</label>`).join("")}</div>
+    <label>Warna</label><select name="color">${Object.keys(COLORS).map((c) => opt(c, c, s.color)).join("")}</select>
+    <h3>Aksi</h3><div id="acts"></div>
+    <div class="footer"><button class="btn" value="cancel" formnovalidate>Batal</button><button class="btn primary" value="ok">Simpan</button></div>`,
+    (fd) => app.store.saveScene({ ...s, name: fd.get("name"), icon: fd.get("icon") || "home", color: fd.get("color"), actions: collectActions($("#acts", dform)) }));
+  mountActionEditor($("#acts", dform), s.actions);
+  if (await p) { app.scenes = await app.store.listScenes(); scenesPage(); }
+}
+
+// ---------- Energi ----------
+async function energyPage() {
+  const sensors = [...app.devices.values()].filter((d) => d.kind === "sensor" && ["w", "kwh"].includes((d.config?.unit || "").toLowerCase()));
+  if (!sensors.length) {
+    page().innerHTML = `<div class="page-head"><div><h1>Energi</h1></div></div><div class="empty-card">Belum ada sensor listrik. Tambahkan perangkat jenis <b>sensor</b> dengan satuan <b>W</b> (daya) atau <b>kWh</b> (meter kumulatif), misalnya dari smart plug Tasmota atau PZEM-004T di ESP32.</div>`;
+    return;
+  }
+  const sel = app.energyDevice && sensors.some((s) => s.id === app.energyDevice) ? app.energyDevice : sensors[0].id;
+  const days = app.energyDays || 30;
+  page().innerHTML = `<div class="page-head"><div><h1>Energi</h1><p class="hint">Pemakaian listrik per hari dan perkiraan biaya.</p></div>
+    <div class="row-actions"><select id="en-dev">${sensors.map((s) => opt(s.id, s.name, sel)).join("")}</select>
+    <select id="en-days">${[7, 30, 90].map((d) => opt(d, d + " hari", days)).join("")}</select></div></div><div id="en-body" class="hint">Memuat…</div>`;
+  $("#en-dev").onchange = (e) => { app.energyDevice = e.target.value; energyPage(); };
+  $("#en-days").onchange = (e) => { app.energyDays = Number(e.target.value); energyPage(); };
+  let r;
+  try { r = await app.store.energy(sel, days); } catch (e) { $("#en-body").textContent = e.message; return; }
+  const n = r.days.length || 1;
+  const avg = r.total_kwh / n;
+  const tile = (icon, color, label, value) => `<div class="card-static"><div class="m-state"><div class="m-shape active" style="--rgb:${COLORS[color]}">${svgIcon(icon)}</div>
+    <div class="m-info"><div class="m-secondary">${label}</div><div class="m-primary big">${value}</div></div></div></div>`;
+  const max = Math.max(...r.days.map((d) => d.kwh), 0.001);
+  const bars = r.days.map((d, i) => `<div class="bar" style="--h:${(d.kwh / max) * 100}%" data-i="${i}"><i></i></div>`).join("");
+  $("#en-body").className = "";
+  $("#en-body").innerHTML = `${r.simulated ? `<p class="note-box">Mode demo: angka energi ini simulasi. Di PC, angka dihitung dari data sensor yang tersimpan di PostgreSQL.</p>` : ""}
+    <div class="tiles">${tile("lightningBolt", "amber", `Total ${n} hari`, fmtNum(r.total_kwh, 2) + " kWh")}
+      ${tile("cash", "green", "Perkiraan biaya", fmtRp(r.total_cost))}
+      ${tile("chartLine", "blue", "Rata-rata per hari", fmtNum(avg, 2) + " kWh")}
+      ${tile("calendar", "purple", "Perkiraan sebulan", fmtRp(avg * 30 * r.tariff))}</div>
+    <div class="card-static chart-card"><div class="m-secondary">kWh per hari · tarif ${fmtRp(r.tariff)}/kWh (ubah di Pengaturan)</div>
+      <div class="bars">${bars}</div><div class="bar-tip hidden"></div>
+      <div class="bar-axis"><span>${r.days[0]?.day || ""}</span><span>${r.days[r.days.length - 1]?.day || ""}</span></div></div>`;
+  const tip = $(".bar-tip");
+  const barsEl = $(".bars");
+  const show = (e) => {
+    const b = e.target.closest(".bar");
+    if (!b) return;
+    const d = r.days[Number(b.dataset.i)];
+    tip.innerHTML = `<b>${fmtNum(d.kwh, 2)} kWh</b><span>${fmtRp(d.cost)} · ${new Date(d.day).toLocaleDateString("id-ID", { weekday: "short", day: "numeric", month: "short" })}</span>`;
+    tip.classList.remove("hidden");
+    const br = b.getBoundingClientRect(), cr = barsEl.parentElement.getBoundingClientRect();
+    tip.style.left = Math.max(0, Math.min(cr.width - tip.offsetWidth, br.left - cr.left + br.width / 2 - tip.offsetWidth / 2)) + "px";
+    barsEl.querySelectorAll(".bar.sel").forEach((x) => x.classList.remove("sel")); b.classList.add("sel");
+  };
+  barsEl.addEventListener("pointermove", show);
+  barsEl.addEventListener("pointerdown", show);
+}
+
+// ---------- Log ----------
+const LOG_KINDS = { "": "Semua", command: "Perintah", state: "Status perangkat", automation: "Otomasi", scene: "Scene", notify: "Notifikasi", auth: "Login", settings: "Pengaturan", device: "Perangkat" };
+const LOG_ICON = { command: ["gestureTap", "blue"], state: ["toggleSwitch", "amber"], automation: ["robot", "purple"], scene: ["palette", "teal"], notify: ["bell", "orange"], auth: ["account", "green"], settings: ["cog", "grey"], device: ["devices", "cyan"] };
+function logRowHtml(l) {
+  const [icon, color] = LOG_ICON[l.kind] || ["history", "grey"];
+  return `<div class="log-row"><div class="m-shape small active" style="--rgb:${COLORS[color]}">${svgIcon(ICONS[icon] ? icon : "history")}</div>
+    <div class="m-info"><div class="m-primary wrap">${esc(l.message)}</div><div class="m-secondary">${fmtTime(l.ts)}${l.username ? " · oleh " + esc(l.username) : ""} · ${LOG_KINDS[l.kind] || l.kind}</div></div></div>`;
+}
+async function logsPage() {
+  const kind = app.logKind || "";
+  page().innerHTML = `<div class="page-head"><div><h1>Log kejadian</h1><p class="hint">Siapa menyalakan apa dan kapan, otomasi yang berjalan, dan kejadian lain.</p></div>
+    <select id="log-kind">${Object.entries(LOG_KINDS).map(([k, l]) => opt(k, l, kind)).join("")}</select></div>
+    <div class="card-static log-list" id="log-list"><span class="hint">Memuat…</span></div>`;
+  $("#log-kind").onchange = (e) => { app.logKind = e.target.value; logsPage(); };
+  const list = await app.store.logs(200, kind);
+  $("#log-list").innerHTML = list.map(logRowHtml).join("") || `<span class="hint">Belum ada kejadian.</span>`;
+}
+function onLogEvent(entry) {
+  if (app.view !== "logs") return;
+  if (app.logKind && entry.kind !== app.logKind) return;
+  const box = $("#log-list");
+  if (!box) return;
+  box.querySelector(".hint")?.remove();
+  box.insertAdjacentHTML("afterbegin", logRowHtml(entry));
+}
+
+// ---------- Pengaturan ----------
+async function settingsPage() {
+  const s = await app.store.getSettings();
+  const demo = app.store.mode === "demo";
+  page().innerHTML = `<div class="page-head"><div><h1>Pengaturan</h1></div></div>
+    <form class="card-static settings" id="set-telegram"><h2>${svgIcon("send")} Notifikasi Telegram</h2>
+      <ol class="hint"><li>Buka Telegram, chat <b>@BotFather</b>, kirim <code>/newbot</code>, lalu salin token bot.</li>
+        <li>Kirim pesan apa saja ke bot Anda, lalu chat <b>@userinfobot</b> untuk melihat chat id Anda.</li>
+        <li>Isi keduanya di bawah, simpan, lalu tekan <b>Kirim tes</b>.</li></ol>
+      ${demo ? `<p class="note-box">Mode demo: notifikasi hanya tampil di layar. Pesan Telegram dikirim oleh server saat aplikasi berjalan di PC.</p>` : ""}
+      <label>Token bot</label><input name="telegram_token" type="password" autocomplete="off" placeholder="${s.telegram_token_set ? "Sudah tersimpan (isi untuk mengganti)" : "123456:ABC-DEF..."}" />
+      <label>Chat id</label><input name="telegram_chat_id" value="${esc(s.telegram_chat_id || "")}" placeholder="misal 123456789" />
+      <div class="footer"><button type="button" class="btn" id="test-notify">Kirim tes</button><button class="btn primary">Simpan</button></div></form>
+
+    <form class="card-static settings" id="set-tariff"><h2>${svgIcon("lightningBolt")} Tarif listrik</h2>
+      <p class="hint">Dipakai untuk menghitung biaya di halaman Energi. Bawaan: tarif PLN rumah tangga 1.300 VA ke atas.</p>
+      <label>Rp per kWh</label><input name="tariff" type="number" step="0.01" value="${s.tariff}" />
+      <div class="footer"><button class="btn primary">Simpan</button></div></form>
+
+    <div class="card-static settings"><h2>${svgIcon("cellphoneArrowDown")} Pasang di HP</h2>
+      <p class="hint">Dashboard bisa dipasang seperti aplikasi: tampil layar penuh dan punya ikon sendiri.</p>
+      <ul class="hint"><li><b>Android (Chrome)</b>: tombol di bawah, atau menu ⋮ → <i>Instal aplikasi</i>.</li>
+        <li><b>iPhone (Safari)</b>: tombol Bagikan → <i>Tambahkan ke Layar Utama</i>.</li></ul>
+      <div class="footer"><button class="btn primary" id="btn-install" ${window.deferredInstall ? "" : "disabled"}>${window.matchMedia("(display-mode: standalone)").matches ? "Sudah terpasang" : "Pasang aplikasi"}</button></div></div>
+
+    ${demo ? `<div class="card-static settings"><h2>${svgIcon("account")} Akun</h2><p class="hint">Login aktif saat aplikasi berjalan di PC. Akun admin dibuat pada kunjungan pertama.</p>
+      <div class="footer"><button class="btn danger" id="btn-reset">Reset data demo</button></div></div>`
+    : `<form class="card-static settings" id="set-pass"><h2>${svgIcon("account")} Akun ${app.user ? "· " + esc(app.user) : ""}</h2>
+      ${s.auth_enabled ? `<label>Password lama</label><input name="old" type="password" required autocomplete="current-password" />
+      <label>Password baru</label><input name="new" type="password" required minlength="6" autocomplete="new-password" />
+      <div class="footer"><button type="button" class="btn danger" id="btn-logout">${svgIcon("logout")} Keluar</button><button class="btn primary">Ganti password</button></div>`
+      : `<p class="hint">Login sedang dimatikan (AUTH_DISABLED). Jangan buka akses dari internet dalam kondisi ini.</p>`}</form>`}`;
+
+  $("#set-telegram").onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const patch = { telegram_chat_id: fd.get("telegram_chat_id") };
+    if (fd.get("telegram_token")) patch.telegram_token = fd.get("telegram_token");
+    try { await app.store.saveSettings(patch); toast("Pengaturan Telegram disimpan"); settingsPage(); } catch (err) { alertMsg(err.message); }
+  };
+  $("#test-notify").onclick = async () => { try { await app.store.testNotify(); toast("Tes notifikasi dikirim"); } catch (err) { alertMsg(err.message); } };
+  $("#set-tariff").onsubmit = async (e) => {
+    e.preventDefault();
+    try { await app.store.saveSettings({ tariff: Number(new FormData(e.target).get("tariff")) }); toast("Tarif disimpan"); } catch (err) { alertMsg(err.message); }
+  };
+  $("#btn-install").onclick = async () => {
+    if (!window.deferredInstall) return;
+    window.deferredInstall.prompt();
+    await window.deferredInstall.userChoice;
+    window.deferredInstall = null; settingsPage();
+  };
+  $("#btn-reset")?.addEventListener("click", () => app.store.reset());
+  $("#btn-logout")?.addEventListener("click", async () => { await app.store.logout(); location.reload(); });
+  $("#set-pass")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try { await app.store.changePassword(fd.get("old"), fd.get("new")); toast("Password diganti"); e.target.reset(); } catch (err) { alertMsg(err.message); }
+  });
+}
+
+// ---------- Login ----------
+function showLogin(code) {
+  const box = $("#view-login");
+  if (box.classList.contains("shown")) return;
+  const setup = code === "setup_required";
+  box.classList.add("shown");
+  box.classList.remove("hidden");
+  document.body.classList.add("locked");
+  box.innerHTML = `<form class="login-card" id="login-form">
+    <div class="m-shape active big" style="--rgb:${COLORS["light-blue"]}">${svgIcon("home")}</div>
+    <h1>Rumah Pintar</h1>
+    <p class="hint">${setup ? "Selamat datang! Buat akun admin untuk mengamankan dashboard." : "Masuk untuk membuka dashboard."}</p>
+    <label>Username</label><input name="username" required autocomplete="username" autofocus />
+    <label>Password</label><input name="password" type="password" required minlength="${setup ? 6 : 1}" autocomplete="${setup ? "new-password" : "current-password"}" />
+    ${setup ? `<label>Ulangi password</label><input name="password2" type="password" required autocomplete="new-password" />` : ""}
+    <p class="login-error hidden"></p>
+    <button class="btn primary block">${setup ? "Buat akun" : "Masuk"}</button></form>`;
+  $("#login-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const err = $(".login-error");
+    try {
+      if (setup && fd.get("password") !== fd.get("password2")) throw new Error("password tidak sama");
+      const r = setup ? await app.store.setup(fd.get("username"), fd.get("password")) : await app.store.login(fd.get("username"), fd.get("password"));
+      app.user = r.user;
+      box.classList.remove("shown"); box.classList.add("hidden"); box.innerHTML = "";
+      document.body.classList.remove("locked");
+      if (app.store.ws) app.store.ws.close();
+      startApp();
+    } catch (ex) { err.textContent = ex.message; err.classList.remove("hidden"); }
+  };
+}
+
+// ---------- PWA ----------
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); window.deferredInstall = e; });
+if ("serviceWorker" in navigator && location.protocol !== "file:") {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}

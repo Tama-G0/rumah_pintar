@@ -7,7 +7,7 @@ const $ = (sel, el = document) => el.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 
-const app = { store: null, devices: new Map(), layout: [], editing: false, history: new Map() };
+const app = { store: null, devices: new Map(), layout: [], editing: false, history: new Map(), dashboards: [], dashId: "default", scenes: [], view: "dash" };
 const grid = $("#grid");
 
 const TYPE_INFO = {
@@ -16,6 +16,7 @@ const TYPE_INFO = {
   sensor: { label: "Sensor", kinds: ["sensor"], w: 3, h: 1 },
   chart: { label: "Grafik", kinds: ["sensor", "dimmer"], w: 6, h: 3 },
   camera: { label: "CCTV", kinds: ["camera"], w: 6, h: 4 },
+  scene: { label: "Scene", kinds: [], w: 4, h: 1 },
   chips: { label: "Chips ringkasan", kinds: [], w: 12, h: 1 },
   label: { label: "Judul", kinds: [], w: 12, h: 1 },
 };
@@ -86,12 +87,33 @@ function clampItem(item) {
 }
 
 // ---------- Render ----------
+// Di layar HP (sempit), kartu disusun ulang menjadi 2 kolom supaya tetap nyaman dibaca.
+function packMobile(layout) {
+  const items = [...layout].sort((a, b) => a.y - b.y || a.x - b.x);
+  const out = [];
+  let rowY = 0, rowH = 0, col = 0;
+  for (const it of items) {
+    const half = it.w <= 6 && !["label", "chips", "chart", "camera", "dimmer"].includes(it.type);
+    if (half) {
+      if (col === 6) { out.push({ ...it, x: 6, y: rowY, w: 6 }); rowY += Math.max(rowH, it.h); col = 0; rowH = 0; }
+      else { out.push({ ...it, x: 0, y: rowY, w: 6 }); col = 6; rowH = it.h; }
+    } else {
+      if (col === 6) { rowY += rowH; col = 0; rowH = 0; }
+      out.push({ ...it, x: 0, y: rowY, w: 12 });
+      rowY += it.h;
+    }
+  }
+  return out;
+}
+
 function render() {
   grid.classList.toggle("editing", app.editing);
   grid.innerHTML = "";
-  for (const item of app.layout) grid.appendChild(renderCard(item));
+  const narrow = !app.editing && grid.clientWidth < 640;
+  const shown = narrow ? packMobile(app.layout) : app.layout;
+  for (const item of shown) grid.appendChild(renderCard(item));
   mountCameras();
-  const rows = app.layout.reduce((m, i) => Math.max(m, i.y + i.h), 0) + (app.editing ? 3 : 0);
+  const rows = shown.reduce((m, i) => Math.max(m, i.y + i.h), 0) + (app.editing ? 3 : 0);
   grid.style.height = Math.max(rows * (ROW + GAP), 400) + "px";
   $("#empty").classList.toggle("hidden", app.layout.length > 0);
 }
@@ -121,6 +143,12 @@ function renderBody(item) {
     return `<div class="m-title">${esc(item.title || "Judul")}</div>${item.subtitle ? `<div class="m-subtitle">${esc(item.subtitle)}</div>` : ""}`;
   }
   if (item.type === "chips") return renderChips();
+  if (item.type === "scene") {
+    const sc = app.scenes.find((x) => x.id === item.sceneId);
+    if (!sc) return `<div class="m-state"><div class="m-shape missing">${svgIcon("home")}</div><div class="m-info"><div class="m-primary">Scene tidak ditemukan</div><div class="m-secondary">Klik ubah di mode edit</div></div></div>`;
+    return `<div class="m-state" data-act="scene"><div class="m-shape active" style="--rgb:${COLORS[sc.color] || COLORS.blue}">${svgIcon(sc.icon || "home")}</div>
+      <div class="m-info"><div class="m-primary">${esc(item.title || sc.name)}</div><div class="m-secondary">Scene · ${sc.actions?.length || 0} aksi</div></div></div>`;
+  }
   const dev = app.devices.get(item.deviceId);
   if (!dev) return `<div class="m-state"><div class="m-shape missing">${svgIcon("home")}</div><div class="m-info"><div class="m-primary">Perangkat tidak ditemukan</div><div class="m-secondary">Klik ubah di mode edit</div></div></div>`;
   const title = item.title || dev.name;
@@ -235,7 +263,9 @@ function refreshDevice(id) {
 }
 
 async function saveLayout() {
-  try { await app.store.saveLayout(app.layout); } catch (e) { alertMsg("Gagal menyimpan layout: " + e.message); }
+  const dash = app.dashboards.find((d) => d.id === app.dashId);
+  if (dash) dash.layout = app.layout;
+  try { await app.store.updateDashboard(app.dashId, { layout: app.layout }); } catch (e) { alertMsg("Gagal menyimpan layout: " + e.message); }
 }
 
 // ---------- Interaksi kartu ----------
@@ -254,6 +284,11 @@ grid.addEventListener("click", async (e) => {
   } else if (act === "toggle" && !app.editing) {
     const dev = app.devices.get(item.deviceId);
     if (dev) sendCommand(dev, { on: !dev.state.on });
+  } else if (act === "scene" && !app.editing) {
+    card.classList.add("running");
+    try { await app.store.runScene(item.sceneId); toast(`Scene "${app.scenes.find((x) => x.id === item.sceneId)?.name}" dijalankan`); }
+    catch (err) { alertMsg(err.message); }
+    setTimeout(() => card.classList.remove("running"), 600);
   } else if (act === "cam-full" && !app.editing) {
     const cam = btn.closest(".m-cam");
     if (document.fullscreenElement) document.exitFullscreen();
@@ -399,11 +434,25 @@ function openDialog(html, onSubmit) {
     dialog.showModal();
   });
 }
-function alertMsg(msg) { console.warn(msg); const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 4000); }
+function toast(msg, kind = "info") {
+  let box = $("#toasts");
+  if (!box) { box = document.createElement("div"); box.id = "toasts"; document.body.appendChild(box); }
+  const t = document.createElement("div"); t.className = "toast " + kind; t.textContent = msg; box.appendChild(t);
+  setTimeout(() => t.remove(), 4500);
+}
+function alertMsg(msg) { console.warn(msg); toast(msg, "error"); }
 
 async function pickDeviceDialog(type, existing = {}) {
   const info = TYPE_INFO[type];
   if (type === "chips") return {};
+  if (type === "scene") {
+    if (!app.scenes.length) { alertMsg("Belum ada scene. Buat dulu di menu Scene."); return null; }
+    return openDialog(`<h2>Kartu Scene</h2><label>Scene</label>
+      <select name="sceneId">${app.scenes.map((sc) => `<option value="${sc.id}" ${sc.id === existing.sceneId ? "selected" : ""}>${esc(sc.name)}</option>`).join("")}</select>
+      <label>Judul kartu (opsional)</label><input name="title" value="${esc(existing.title || "")}" placeholder="Pakai nama scene" />
+      <div class="footer"><button class="btn" value="cancel" formnovalidate>Batal</button><button class="btn primary" value="ok">Simpan</button></div>`,
+      (fd) => ({ sceneId: fd.get("sceneId"), title: fd.get("title") || undefined }));
+  }
   if (type === "label") {
     return openDialog(`<h2>Judul</h2><label>Teks</label><input name="title" required value="${esc(existing.title || "")}" autofocus />
       <label>Subjudul (opsional)</label><input name="subtitle" value="${esc(existing.subtitle || "")}" />
@@ -549,38 +598,60 @@ async function devicesDialog() {
 
 // ---------- Mulai ----------
 document.querySelectorAll(".pi[data-icon]").forEach((el) => (el.innerHTML = svgIcon(el.dataset.icon)));
-$("#btn-edit").onclick = () => {
-  app.editing = !app.editing;
-  $("#btn-edit").textContent = app.editing ? "Selesai" : "Edit dashboard";
-  $("#palette").classList.toggle("hidden", !app.editing);
+function setEditing(on) {
+  app.editing = on;
+  $("#btn-edit").innerHTML = on ? "Selesai" : 'Edit<span class="long"> dashboard</span>';
+  $("#palette").classList.toggle("hidden", !on);
+  document.body.classList.toggle("is-editing", on);
+  renderTabs();
   render();
-};
+}
+$("#btn-edit").onclick = () => setEditing(!app.editing);
 $("#btn-devices").onclick = devicesDialog;
 function applyTheme(t) {
   document.documentElement.dataset.theme = t;
   $("#btn-theme").innerHTML = svgIcon(t === "dark" ? "whiteBalanceSunny" : "weatherNight");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", t === "dark" ? "#111318" : "#f4f5f7");
 }
 applyTheme(localStorage.getItem("rumah-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
 $("#btn-theme").onclick = () => {
   const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   localStorage.setItem("rumah-theme", t); applyTheme(t);
 };
-window.addEventListener("resize", () => render());
+window.addEventListener("resize", () => app.view === "dash" && render());
 
 async function loadHistory(id) {
   try { app.history.set(id, await app.store.history(id)); } catch {}
 }
 
+function showDashboard(id) {
+  const dash = app.dashboards.find((d) => d.id === id) || app.dashboards[0];
+  if (!dash) return;
+  app.dashId = dash.id;
+  app.layout = dash.layout || [];
+  render();
+}
+
+async function loadAll() {
+  app.devices.clear();
+  for (const d of await app.store.listDevices()) app.devices.set(d.id, d);
+  app.dashboards = await app.store.listDashboards();
+  app.scenes = await app.store.listScenes();
+  await Promise.all([...app.devices.values()].filter((d) => d.kind === "sensor" || d.kind === "dimmer").map((d) => loadHistory(d.id)));
+}
+
+async function startApp() {
+  await loadAll();
+  if (app.store.connectWs) app.store.connectWs();
+  route();
+}
+
 (async function init() {
   app.store = await createStore();
   const badge = $("#mode-badge");
-  badge.textContent = app.store.mode === "demo" ? "MODE DEMO" : "TERHUBUNG KE SERVER";
+  badge.textContent = app.store.mode === "demo" ? "MODE DEMO" : "SERVER";
   badge.classList.add(app.store.mode);
-  for (const d of await app.store.listDevices()) app.devices.set(d.id, d);
-  app.layout = (await app.store.getLayout()) || [];
-  await Promise.all([...app.devices.values()].filter((d) => d.kind !== "switch").map((d) => loadHistory(d.id)));
-  render();
-  app.store.subscribe((ev) => {
+  app.store.subscribe(async (ev) => {
     if (ev.type === "device_updated") {
       const d = ev.device;
       app.devices.set(d.id, d);
@@ -588,11 +659,27 @@ async function loadHistory(id) {
       h.push({ value: d.state, recorded_at: d.updated_at });
       if (h.length > 200) h.shift();
       app.history.set(d.id, h);
-      refreshDevice(d.id);
+      if (app.view === "dash") refreshDevice(d.id);
     } else if (ev.type === "device_deleted") {
-      app.devices.delete(ev.id); render();
+      app.devices.delete(ev.id); if (app.view === "dash") render();
     } else if (ev.type === "dashboard_updated" && !app.editing) {
-      app.layout = ev.layout; render();
+      const dash = app.dashboards.find((d) => d.id === ev.id);
+      if (dash) dash.layout = ev.layout;
+      if (ev.id === app.dashId && app.view === "dash") { app.layout = ev.layout; render(); }
+    } else if (ev.type === "dashboards_changed") {
+      app.dashboards = await app.store.listDashboards(); renderTabs();
+    } else if (ev.type === "notification") {
+      toast("🔔 " + ev.message, "notify");
+    } else if (ev.type === "log") {
+      onLogEvent(ev.entry);
+    } else if (ev.type === "auth_required") {
+      showLogin(ev.code);
     }
   });
+  if (app.store.mode === "server") {
+    const st = await app.store.authStatus().catch(() => ({ enabled: false }));
+    if (st.enabled && (st.setup_required || !st.user)) return showLogin(st.setup_required ? "setup_required" : "login_required");
+    app.user = st.user;
+  }
+  startApp();
 })();
