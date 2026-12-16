@@ -55,6 +55,8 @@ docker-compose.yml  PostgreSQL + Mosquitto (MQTT) + aplikasi
 Di mode demo, perangkat MQTT/HTTP hanya disimulasikan (belum mengendalikan alat sungguhan), karena browser di GitHub Pages tidak bisa menjangkau jaringan rumah.
 
 ## 2. Jalankan di PC (mode penuh)
+
+> **Untuk PC server yang menyala 24 jam dengan domain sendiri**, ikuti [DEPLOY.md](DEPLOY.md): skrip `deploy/install.sh`, `docker-compose.prod.yml` (password database dan MQTT, Cloudflare Tunnel, backup harian), dan perawatan.
 Paling mudah dengan Docker:
 ```bash
 docker compose up -d

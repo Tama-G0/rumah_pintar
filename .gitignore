@@ -2,3 +2,6 @@ backend/target/
 .env
 zigbee2mqtt/*
 !zigbee2mqtt/configuration.yaml
+backups/
+mosquitto/prod/passwd
+ca-test.crt

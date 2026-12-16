@@ -1,0 +1,5 @@
+backend/target
+.git
+zigbee2mqtt
+backups
+.env
