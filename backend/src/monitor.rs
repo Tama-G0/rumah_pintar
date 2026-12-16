@@ -55,7 +55,10 @@ pub fn start(s: AppState) {
                     }
                     let unit = d.state.get("unit").and_then(Value::as_str).unwrap_or("");
                     let v = d.state.get("value").and_then(Value::as_f64).unwrap_or(0.0);
+                    let custom = |k: &str| d.config.get(k).and_then(Value::as_str).filter(|x| !x.is_empty()).map(|x| format!("🚨 {}: {x} ({v} {unit})", d.name));
                     let msg = match now {
+                        Some("high") if custom("alert_high_msg").is_some() => custom("alert_high_msg").unwrap(),
+                        Some("low") if custom("alert_low_msg").is_some() => custom("alert_low_msg").unwrap(),
                         Some("high") => format!("🚨 {} terlalu tinggi: {v} {unit} (batas {} {unit})", d.name, num(d.config.get("alert_max")).unwrap_or(0.0)),
                         Some(_) => format!("🚨 {} terlalu rendah: {v} {unit} (batas {} {unit})", d.name, num(d.config.get("alert_min")).unwrap_or(0.0)),
                         None => format!("✅ {} kembali normal: {v} {unit}", d.name),

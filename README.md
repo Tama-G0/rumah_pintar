@@ -33,6 +33,7 @@ Aplikasi home automation buatan sendiri: dashboard web **drag and drop**, backen
 - **Peringatan otomatis**: notifikasi saat perangkat offline (lewat topic status/LWT, atau tidak ada data selama N menit), saat online lagi, dan saat nilai sensor di atas/di bawah batas. Atur di dialog perangkat bagian *Peringatan*.
 - **Token listrik dan batas biaya**: untuk listrik prabayar, tombol *Isi token* (kWh dari struk atau nominal Rupiah, ditambahkan ke sisa saldo) dan *Samakan dengan meteran*, lalu sisa kWh dan perkiraan hari dihitung dari sensor. Untuk pascabayar, batas biaya per bulan dengan peringatan di 80% (bisa diubah) dan 100%.
 - **Zigbee**: halaman Zigbee menampilkan perangkat dari Zigbee2MQTT, tombol pairing, ganti nama, dan tambah ke dashboard sekali klik (saklar, sensor angka, sensor pintu/gerak/kebocoran).
+- **Hidroponik (NFT)**: halaman khusus kebun dengan status pompa dan aliran, pH, TDS, suhu air, level tandon, saran tindakan, profil tanaman (selada, pakcoy, sawi, kangkung, bayam, atau kustom) yang mengisi batas peringatan otomatis, serta jurnal kebun (semai, pindah tanam, nutrisi, ukur, kuras, panen) dengan hitungan HST dan perkiraan panen. Firmware siap pakai di `firmware/esp32-hidroponik`.
 - **Firmware ESP32**: contoh siap pakai di folder [`firmware/`](firmware/) untuk relay, DHT22, dan PZEM-004T.
 - **PWA**: bisa dipasang di HP seperti aplikasi (Android: menu Instal aplikasi, iPhone: Tambahkan ke Layar Utama).
 
@@ -125,6 +126,8 @@ Catatan: di GitHub Pages (https) browser memblokir kamera lokal `http://`, jadi 
 | PUT | `/api/energy/config` | `{"plan":"prepaid","budget":300000,"warn_pct":80,"low_kwh":20,"meter_id":".."}` |
 | POST | `/api/energy/topup`, `/api/energy/calibrate` | `{"kwh":66.7}` atau `{"rupiah":100000}` |
 | GET / POST | `/api/backup`, `/api/restore` | unduh / pulihkan backup JSON |
+| GET/PUT | `/api/hydro` | pengaturan kebun hidroponik |
+| GET/POST, DELETE | `/api/hydro/journal`, `/api/hydro/journal/{id}` | jurnal kebun |
 | GET | `/api/zigbee` | status Zigbee2MQTT dan daftar perangkat |
 | POST | `/api/zigbee/permit_join`, `/api/zigbee/rename`, `/api/zigbee/remove` | pairing, ganti nama, keluarkan perangkat |
 | GET/PUT | `/api/mode` | mode rumah, body `{"mode":"away"}` (home/away/night/vacation) |

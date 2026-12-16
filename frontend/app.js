@@ -363,7 +363,7 @@ async function sendCommand(dev, cmd) {
   if (!dev) return;
   try {
     const updated = await app.store.command(dev.id, cmd);
-    if (updated) { app.devices.set(updated.id, updated); refreshDevice(updated.id); }
+    if (updated) { app.devices.set(updated.id, updated); refreshDevice(updated.id); if (app.view === "hydro") hydroLive(updated.id); }
   } catch (e) { alertMsg("Perintah gagal: " + e.message); }
 }
 
@@ -717,6 +717,7 @@ async function startApp() {
       if (h.length > 200) h.shift();
       app.history.set(d.id, h);
       if (app.view === "dash") refreshDevice(d.id);
+      else if (app.view === "hydro") hydroLive(d.id);
     } else if (ev.type === "device_deleted") {
       app.devices.delete(ev.id); if (app.view === "dash") render();
     } else if (ev.type === "dashboard_updated" && !app.editing) {

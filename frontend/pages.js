@@ -6,6 +6,7 @@ const SECTIONS = [
   ["automations", "robot", "Otomasi"],
   ["scenes", "palette", "Scene"],
   ["energy", "lightningBolt", "Energi"],
+  ["hydro", "sprout", "Hidroponik"],
   ["zigbee", "zigbee", "Zigbee"],
   ["logs", "history", "Log"],
   ["settings", "cog", "Pengaturan"],
@@ -28,7 +29,7 @@ function route() {
   $("#btn-edit").classList.toggle("hidden", !isDash);
   renderTabs();
   if (isDash) return showDashboard(id || app.dashboards[0]?.id);
-  const fn = { automations: automationsPage, scenes: scenesPage, energy: energyPage, zigbee: zigbeePage, logs: logsPage, settings: settingsPage }[view];
+  const fn = { automations: automationsPage, scenes: scenesPage, energy: energyPage, zigbee: zigbeePage, hydro: hydroPage, logs: logsPage, settings: settingsPage }[view];
   page().innerHTML = "";
   (fn || (() => (location.hash = "#/")))();
   window.scrollTo(0, 0);
@@ -673,9 +674,9 @@ async function zigbeeRefresh() {
 }
 
 // ---------- Log ----------
-const LOG_KINDS = { "": "Semua", alert: "Peringatan", command: "Perintah", state: "Status perangkat", automation: "Otomasi", scene: "Scene", notify: "Notifikasi", energy: "Energi", zigbee: "Zigbee", backup: "Backup", auth: "Login", settings: "Pengaturan", device: "Perangkat", mode: "Mode rumah" };
+const LOG_KINDS = { "": "Semua", alert: "Peringatan", command: "Perintah", state: "Status perangkat", automation: "Otomasi", scene: "Scene", notify: "Notifikasi", energy: "Energi", zigbee: "Zigbee", backup: "Backup", hydro: "Hidroponik", auth: "Login", settings: "Pengaturan", device: "Perangkat", mode: "Mode rumah" };
 const LOG_ICON = { command: ["gestureTap", "blue"], state: ["toggleSwitch", "amber"], automation: ["robot", "purple"], scene: ["palette", "teal"], notify: ["bell", "orange"], auth: ["account", "green"], settings: ["cog", "grey"], device: ["devices", "cyan"], mode: ["homeAccount", "green"],
-  alert: ["alert", "red"], energy: ["lightningBolt", "amber"], zigbee: ["zigbee", "yellow"], backup: ["backupRestore", "blue-grey"] };
+  alert: ["alert", "red"], energy: ["lightningBolt", "amber"], zigbee: ["zigbee", "yellow"], backup: ["backupRestore", "blue-grey"], hydro: ["sprout", "green"] };
 function logRowHtml(l) {
   const [icon, color] = LOG_ICON[l.kind] || ["history", "grey"];
   return `<div class="log-row"><div class="m-shape small active" style="--rgb:${COLORS[color]}">${svgIcon(ICONS[icon] ? icon : "history")}</div>

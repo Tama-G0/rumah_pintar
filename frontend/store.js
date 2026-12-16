@@ -26,7 +26,7 @@ function initialState(kind, config) {
 
 const BACKUP_FORMAT = "rumah-pintar-backup";
 // Rentang simulasi sensor Zigbee di mode demo, berdasarkan nama nilai.
-const DEMO_RANGES = { temperature: [24, 32], humidity: [50, 80], battery: [80, 100], illuminance: [50, 400], illuminance_lux: [50, 400], power: [0, 150], voltage: [215, 228], energy: [10, 12], pressure: [1005, 1015], co2: [400, 900] };
+const DEMO_RANGES = { ph: [5.8, 6.4], tds: [600, 820], water_temp: [25, 28], level: [50, 95], flow: [2.6, 3.3], temperature: [24, 32], humidity: [50, 80], battery: [80, 100], illuminance: [50, 400], illuminance_lux: [50, 400], power: [0, 150], voltage: [215, 228], energy: [10, 12], pressure: [1005, 1015], co2: [400, 900] };
 
 // Perangkat Zigbee pura-pura untuk mode demo (format sama dengan zigbee2mqtt/bridge/devices).
 function demoZigbeeDevices() {
@@ -204,6 +204,33 @@ class DemoStore {
       for (const c of add) l.push(c);
       d.v3 = true;
     }
+    // Kebun hidroponik contoh.
+    if (!d.v4) {
+      const mk = (name, kind, config, state) => ({ id: uid(), name, kind, driver: "virtual", config, state: state || initialState(kind, config), created_at: nowIso(), updated_at: nowIso() });
+      const pump = mk("Pompa NFT", "switch", { icon: "waterPump", color: "light-blue" }, { on: true });
+      const refill = mk("Isi ulang tandon", "switch", { icon: "waterSync", color: "teal" });
+      const s = (name, path, unit, icon, color, extra = {}) => { const r = DEMO_RANGES[path]; return mk(name, "sensor", { unit, icon, color, value_path: path, min: r[0], max: r[1], ...extra }, { value: Math.round(((r[0] + r[1]) / 2) * 10) / 10, unit }); };
+      const devs = { ph: s("pH air", "ph", "pH", "ph", "purple"), tds: s("Nutrisi (TDS)", "tds", "ppm", "beaker", "green"), water_temp: s("Suhu air", "water_temp", "°C", "waterThermometer", "deep-orange"),
+        level: s("Level tandon", "level", "%", "cupWater", "blue"), flow: s("Aliran pompa", "flow", "L/min", "waves", "cyan", { demo_follow: pump.id }), pump, refill };
+      const msgs = { ph: ["pH terlalu rendah, tambahkan pH up sedikit demi sedikit", "pH terlalu tinggi, tambahkan pH down sedikit demi sedikit"], tds: ["nutrisi kurang, tambahkan nutrisi A dan B sama banyak", "nutrisi terlalu pekat, tambahkan air baku"],
+        water_temp: ["air nutrisi terlalu dingin", "air nutrisi terlalu panas, beri peneduh di tandon dan talang"], level: ["tandon hampir kosong, segera isi air lalu cek TDS lagi"], flow: ["aliran pompa berhenti atau melemah! Cek pompa, selang, dan listrik sekarang"] };
+      const lim = { ph: [5.5, 6.5], tds: [560, 840], water_temp: [18, 28], level: [30], flow: [1] };
+      for (const [r, [mn, mx]] of Object.entries(lim)) Object.assign(devs[r].config, { alert_min: mn, ...(mx != null ? { alert_max: mx } : {}), alert_low_msg: msgs[r][0], ...(msgs[r][1] ? { alert_high_msg: msgs[r][1] } : {}) });
+      d.devices.push(...Object.values(devs));
+      const gid = uid();
+      d.hydro = { gardens: [{ id: gid, name: "Kebun NFT", plant: "selada", ph: [5.5, 6.5], tds: [560, 840], water_temp: [18, 28], level_low: 30, flow_min: 1, prefix: "rumah/kebun",
+        devices: Object.fromEntries(Object.entries(devs).map(([r, x]) => [r, x.id])) }] };
+      const ago = (days) => new Date(Date.now() - days * 86400000).toISOString();
+      d.journal = [
+        { id: uid(), garden_id: gid, ts: ago(1), kind: "nutrisi", note: "Tambah AB mix", data: { ml: 40, tds: 720, ph: 6.1 }, username: "demo" },
+        { id: uid(), garden_id: gid, ts: ago(8), kind: "ganti_air", note: "Kuras tandon", data: { liter: 60, tds: 650, ph: 6.0 }, username: "demo" },
+        { id: uid(), garden_id: gid, ts: ago(18), kind: "pindah_tanam", note: "Bibit selada ke netpot", data: { count: 48 }, username: "demo" },
+        { id: uid(), garden_id: gid, ts: ago(32), kind: "semai", note: "Semai di rockwool", data: { count: 60 }, username: "demo" },
+      ];
+      d.v4 = true;
+    }
+    d.hydro ||= { gardens: [] };
+    d.journal ||= [];
     this.save();
   }
 
@@ -261,7 +288,8 @@ class DemoStore {
     this.alertLast[d.id] = lvl;
     if (lvl === prev) return;
     const u = d.state.unit || d.config.unit || "";
-    const msg = lvl === "high" ? `🚨 ${d.name} terlalu tinggi: ${v} ${u} (batas ${max} ${u})`
+    const custom = lvl === "high" ? d.config.alert_high_msg : lvl === "low" ? d.config.alert_low_msg : null;
+    const msg = custom ? `🚨 ${d.name}: ${custom} (${v} ${u})` : lvl === "high" ? `🚨 ${d.name} terlalu tinggi: ${v} ${u} (batas ${max} ${u})`
       : lvl === "low" ? `🚨 ${d.name} terlalu rendah: ${v} ${u} (batas ${min} ${u})` : `✅ ${d.name} kembali normal: ${v} ${u}`;
     this.log("alert", msg.trim(), null, d.id);
     if (lvl) this.emit({ type: "notification", message: msg.trim() });
@@ -292,9 +320,12 @@ class DemoStore {
         continue;
       }
       if (d.kind !== "sensor") continue;
+      // Simulasi: sensor aliran ikut pompa (0 L/min saat pompa mati).
+      const follow = d.config.demo_follow && this.data.devices.find((x) => x.id === d.config.demo_follow);
+      if (follow && !follow.state.on) { if (d.state.value !== 0) this.applyState(d.id, { value: 0, unit: d.config.unit || "" }); continue; }
       const r = DEMO_RANGES[d.config.value_path] || [20, 30];
       const min = Number(d.config.min ?? r[0]), max = Number(d.config.max ?? r[1]);
-      const cur = d.state.value ?? (min + max) / 2;
+      const cur = d.state.value || (min + max) / 2;
       const step = (max - min) * 0.05;
       const next = Math.round(Math.min(max, Math.max(min, cur + (Math.random() * 2 - 1) * step)) * 10) / 10;
       this.applyState(d.id, { value: next, unit: d.config.unit || "" });
@@ -552,7 +583,7 @@ class DemoStore {
     this.log("backup", "Backup diunduh", "demo");
     return { format: BACKUP_FORMAT, version: 1, created_at: nowIso(), source: "demo",
       devices: d.devices.map(({ id, name, kind, driver, config }) => ({ id, name, kind, driver, config })),
-      dashboards: structuredClone(d.dashboards), automations: d.automations.map(({ _stamp, ...a }) => a), scenes: structuredClone(d.scenes), settings };
+      dashboards: structuredClone(d.dashboards), automations: d.automations.map(({ _stamp, ...a }) => a), scenes: structuredClone(d.scenes), settings: { ...settings, hydro: structuredClone(d.hydro) }, hydro_journal: structuredClone(d.journal) };
   }
   async restore(b) {
     if (b?.format !== BACKUP_FORMAT) throw new Error("ini bukan file backup Rumah Pintar");
@@ -562,7 +593,11 @@ class DemoStore {
     for (const x of d.devices) if (x.kind === "sensor") { const r = DEMO_RANGES[x.config.value_path] || [x.config.min ?? 20, x.config.max ?? 30]; x.state.value = Math.round(((Number(r[0]) + Number(r[1])) / 2) * 10) / 10; }
     d.dashboards = b.dashboards; d.automations = b.automations || []; d.scenes = b.scenes || [];
     const { telegram_token, energy_alerts, prepaid, ...rest } = b.settings || {};
-    d.settings = { ...d.settings, ...rest };
+    const { hydro, ...rest2 } = rest;
+    d.settings = { ...d.settings, ...rest2 };
+    d.hydro = hydro || { gardens: [] };
+    if (Array.isArray(b.hydro_journal)) d.journal = b.hydro_journal;
+    d.v4 = true;
     d.camAdded = true; d.v3 = true;
     const msg = `Backup dipulihkan: ${d.devices.length} perangkat, ${d.dashboards.length} dashboard, ${d.automations.length} otomasi, ${d.scenes.length} scene`;
     this.save(); this.log("backup", msg, "demo");
@@ -613,6 +648,13 @@ class DemoStore {
     this.emit({ type: "zigbee_changed" });
     return { ok: true };
   }
+
+  // ----- Hidroponik -----
+  async getHydro() { return structuredClone(this.data.hydro); }
+  async saveHydro(cfg) { this.data.hydro = structuredClone(cfg); this.save(); this.log("hydro", "Pengaturan kebun hidroponik diubah", "demo"); return structuredClone(cfg); }
+  async hydroJournal(garden) { return structuredClone(this.data.journal.filter((e) => !garden || e.garden_id === garden).sort((a, b) => new Date(b.ts) - new Date(a.ts))); }
+  async addJournal(e) { const entry = { id: uid(), ts: nowIso(), note: "", data: {}, ...e, username: "demo" }; this.data.journal.push(entry); this.save(); return structuredClone(entry); }
+  async deleteJournal(id) { this.data.journal = this.data.journal.filter((x) => x.id !== id); this.save(); }
 
   // ----- Mode rumah -----
   async getMode() { return { mode: this.data.settings.home_mode || "home" }; }
@@ -698,6 +740,11 @@ class ApiStore {
   zigbeePermitJoin(seconds) { return this.req("/api/zigbee/permit_join", { method: "POST", body: JSON.stringify({ seconds }) }); }
   zigbeeRename(from, to) { return this.req("/api/zigbee/rename", { method: "POST", body: JSON.stringify({ from, to }) }); }
   zigbeeRemove(id) { return this.req("/api/zigbee/remove", { method: "POST", body: JSON.stringify({ id }) }); }
+  getHydro() { return this.req("/api/hydro"); }
+  saveHydro(cfg) { return this.req("/api/hydro", { method: "PUT", body: JSON.stringify(cfg) }); }
+  hydroJournal(garden) { return this.req("/api/hydro/journal" + (garden ? "?garden=" + encodeURIComponent(garden) : "")); }
+  addJournal(e) { return this.req("/api/hydro/journal", { method: "POST", body: JSON.stringify(e) }); }
+  deleteJournal(id) { return this.req(`/api/hydro/journal/${id}`, { method: "DELETE" }); }
   getMode() { return this.req("/api/mode"); }
   setMode(mode) { return this.req("/api/mode", { method: "PUT", body: JSON.stringify({ mode }) }); }
 }

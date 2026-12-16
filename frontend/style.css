@@ -367,3 +367,49 @@ body.locked .topbar, body.locked .tabs, body.locked #view-dashboard, body.locked
 @keyframes pulse-green { 50% { opacity: .35; } }
 .btn:disabled { opacity: .5; cursor: default; }
 .m-primary.wrap, .m-secondary.wrap { white-space: normal; }
+
+/* ---------- Hidroponik ---------- */
+.h-top { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+.h-top .card-static { margin: 0; padding: 14px 16px; display: flex; flex-direction: column; justify-content: space-between; }
+.h-top .footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.h-top .btn svg { width: 16px; height: 16px; vertical-align: -3px; }
+.h-top .m-primary.big { font-size: 22px; line-height: 30px; white-space: normal; }
+.h-top .m-primary.big small { font-size: 13px; color: var(--muted); font-weight: 400; }
+.h-top .m-secondary { white-space: normal; }
+.h-pump.bad { border-color: rgba(244,67,54,.6); background: linear-gradient(0deg, rgba(244,67,54,.06), rgba(244,67,54,.06)), var(--card); }
+.h-pump.bad .m-primary.big { color: rgb(244,67,54); }
+.m-shape.spin svg { animation: pump-spin 2.4s linear infinite; }
+@keyframes pump-spin { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.12); } }
+.h-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 12px; }
+.h-tile { margin: 0; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.h-tile-head { display: flex; align-items: center; gap: 8px; }
+.h-tile-head .m-shape.small { width: 30px; height: 30px; }
+.h-tile-head .m-shape.small svg { width: 18px; height: 18px; }
+.h-tile .m-primary.big { font-size: 26px; line-height: 34px; }
+.h-tile .m-primary.big small { font-size: 13px; color: var(--muted); font-weight: 400; }
+.h-tile.bad { border-color: rgba(244,67,54,.6); }
+.h-tile.bad .m-primary.big { color: rgb(244,67,54); }
+.h-tile.warn { border-color: rgba(255,152,0,.6); }
+.h-tile.missing { opacity: .6; }
+.h-badge { margin-left: auto; font-size: 11px; font-weight: 500; padding: 2px 8px; border-radius: 10px; background: rgba(76,175,80,.15); color: rgb(56,142,60); white-space: nowrap; }
+.h-badge.warn { background: rgba(255,152,0,.15); color: rgb(230,120,0); }
+.h-badge.bad { background: rgba(244,67,54,.15); color: rgb(229,57,53); }
+.spark { width: 100%; height: 30px; display: block; }
+.spark path { fill: none; stroke: rgb(var(--rgb)); stroke-width: 1.6; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.h-advice { padding: 10px 14px; }
+.h-adv { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; font-size: 14px; line-height: 1.4; }
+.h-adv svg { width: 20px; height: 20px; flex: none; }
+.h-adv.ok svg { color: rgb(76,175,80); }
+.h-adv.warn svg { color: rgb(255,152,0); }
+.h-adv.bad svg { color: rgb(244,67,54); }
+.h-advice.bad { border-color: rgba(244,67,54,.5); }
+.h-roles { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.log-row .tool { margin-left: auto; flex: none; opacity: .6; }
+.j-fields { flex-wrap: wrap; }
+.j-fields > div { min-width: 130px; }
+.j-fields > div[hidden] { display: none; }
+@media (max-width: 760px) {
+  .h-top { grid-template-columns: 1fr; }
+  .h-tiles { grid-template-columns: 1fr 1fr; }
+  .h-roles { grid-template-columns: 1fr; }
+}

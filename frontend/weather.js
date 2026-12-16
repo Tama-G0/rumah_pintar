@@ -26,7 +26,7 @@ async function loadWeather(force = false) {
     `&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,is_day` +
     `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=5&timezone=auto`;
   weatherState.loading = fetch(url)
-    .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+    .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }).then((j) => { if (!j?.current || !j?.daily) throw new Error("data cuaca tidak lengkap"); return j; })
     .then((d) => { Object.assign(weatherState, { data: d, at: Date.now(), key, error: null }); return d; })
     .catch((e) => { weatherState.error = e.message; return null; })
     .finally(() => { weatherState.loading = null; });

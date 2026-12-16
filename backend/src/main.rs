@@ -3,6 +3,7 @@ mod auth;
 mod automations;
 mod backup;
 mod energy;
+mod hydro;
 mod monitor;
 mod zigbee;
 mod drivers;

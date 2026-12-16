@@ -30,6 +30,7 @@ pub async fn export(State(s): State<AppState>, Extension(u): Extension<CurrentUs
         .fetch_all(&s.db)
         .await?;
     let scenes = sqlx::query_as::<_, Scene>("SELECT id,name,icon,color,actions FROM scenes ORDER BY created_at").fetch_all(&s.db).await?;
+    let journal = sqlx::query_as::<_, crate::hydro::JournalEntry>("SELECT * FROM hydro_journal ORDER BY ts").fetch_all(&s.db).await?;
     let settings: Vec<(String, Value)> = sqlx::query_as("SELECT key, value FROM settings").fetch_all(&s.db).await?;
     let settings: serde_json::Map<String, Value> = settings.into_iter().filter(|(k, _)| !SKIP_SETTINGS.contains(&k.as_str())).collect();
     let devices: Vec<Value> = devices
@@ -38,7 +39,7 @@ pub async fn export(State(s): State<AppState>, Extension(u): Extension<CurrentUs
         .collect();
     let body = json!({
         "format": FORMAT, "version": 1, "created_at": chrono::Utc::now(), "source": "server",
-        "devices": devices, "dashboards": dashboards, "automations": automations, "scenes": scenes, "settings": settings,
+        "devices": devices, "dashboards": dashboards, "automations": automations, "scenes": scenes, "settings": settings, "hydro_journal": journal,
     });
     s.log("backup", "Backup diunduh", Some(&u.username), None).await;
     let name = format!("rumah-pintar-backup-{}.json", chrono::Utc::now().with_timezone(&s.tz()).format("%Y%m%d-%H%M"));
@@ -140,6 +141,22 @@ pub async fn restore(State(s): State<AppState>, Extension(u): Extension<CurrentU
             .bind(sc.get("actions").filter(|c| c.is_array()).cloned().unwrap_or(json!([])))
             .execute(&mut *tx)
             .await?;
+    }
+    if let Some(list) = b.get("hydro_journal").and_then(Value::as_array) {
+        sqlx::query("DELETE FROM hydro_journal").execute(&mut *tx).await?;
+        for e in list {
+            let ts = e.get("ts").and_then(Value::as_str).and_then(|t| t.parse::<chrono::DateTime<chrono::Utc>>().ok()).unwrap_or_else(chrono::Utc::now);
+            sqlx::query("INSERT INTO hydro_journal (id,garden_id,ts,kind,note,data,username) VALUES ($1,$2,$3,$4,$5,$6,$7)")
+                .bind(uuid(e)?)
+                .bind(text(e, "garden_id", "kebun"))
+                .bind(ts)
+                .bind(text(e, "kind", "catatan"))
+                .bind(text(e, "note", ""))
+                .bind(e.get("data").filter(|d| d.is_object()).cloned().unwrap_or(json!({})))
+                .bind(e.get("username").and_then(Value::as_str))
+                .execute(&mut *tx)
+                .await?;
+        }
     }
     if let Some(set) = b.get("settings").and_then(Value::as_object) {
         for (k, v) in set {
