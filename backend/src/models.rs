@@ -67,6 +67,7 @@ pub struct Automation {
     pub name: String,
     pub enabled: bool,
     pub trigger: Value,
+    pub conditions: Value,
     pub actions: Value,
     pub last_run: Option<DateTime<Utc>>,
 }
@@ -90,4 +91,5 @@ pub enum Event {
     DashboardsChanged,
     Log { entry: LogEntry },
     Notification { message: String },
+    ModeChanged { mode: String },
 }

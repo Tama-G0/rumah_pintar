@@ -59,6 +59,8 @@ function renderDrawer() {
   dr.innerHTML = `<div class="drawer-head"><div class="m-shape active" style="--rgb:${COLORS["light-blue"]}">${svgIcon("home")}</div>
       <div class="m-info"><div class="m-primary">Rumah Pintar</div><div class="m-secondary">${app.store?.mode === "demo" ? "Mode demo" : app.user ? "Masuk sebagai " + esc(app.user) : "Server"}</div></div>
       <button class="tool" id="drawer-close" title="Tutup">${svgIcon("close")}</button></div>
+    <div class="drawer-label">Mode rumah</div>
+    <div class="drawer-modes">${Object.entries(HOME_MODES).map(([k, [l, icon, color]]) => `<button class="mode-btn small ${k === app.mode ? "active" : ""}" data-drawer-mode="${k}" style="--rgb:${COLORS[color]}" title="${l}">${svgIcon(icon)}<span>${l}</span></button>`).join("")}</div>
     <div class="drawer-label">Dashboard</div>
     ${app.dashboards.map((d) => item("#/d/" + encodeURIComponent(d.id), d.icon || "home", d.name, app.view === "dash" && d.id === app.dashId)).join("")}
     <div class="drawer-label">Menu</div>
@@ -68,6 +70,10 @@ function renderDrawer() {
   $("#drawer-close").onclick = closeDrawer;
   $("#drawer-devices").onclick = () => { closeDrawer(); devicesDialog(); };
   dr.querySelectorAll("a").forEach((a) => a.addEventListener("click", closeDrawer));
+  dr.querySelectorAll("[data-drawer-mode]").forEach((b) => (b.onclick = async () => {
+    try { await app.store.setMode(b.dataset.drawerMode); app.mode = b.dataset.drawerMode; renderDrawer(); refreshType("mode"); toast("Mode rumah: " + HOME_MODES[app.mode][0]); }
+    catch (err) { alertMsg(err.message); }
+  }));
 }
 function openDrawer() {
   renderDrawer();
@@ -132,11 +138,13 @@ function actionRowHtml(a = { type: "command" }) {
   } else if (t === "notify") {
     fields = `<input data-f="message" value="${esc(a.message || "")}" placeholder="Pesan, boleh pakai {{device}} dan {{value}}" />
       <select data-f="camera_id">${opt("", "Tanpa foto CCTV", a.camera_id)}${cameras().map((c) => opt(c.id, "Foto dari " + c.name, a.camera_id)).join("")}</select>`;
+  } else if (t === "mode") {
+    fields = `<select data-f="mode_value">${Object.entries(HOME_MODES).map(([k, [l]]) => opt(k, l, a.mode)).join("")}</select>`;
   } else if (t === "delay") {
     fields = `<input data-f="seconds" type="number" min="1" max="3600" value="${a.seconds ?? 10}" /><span class="hint">detik</span>`;
   }
   return `<div class="action-row">
-    <select data-f="type">${opt("command", "Perangkat", t)}${opt("scene", "Jalankan scene", t)}${opt("notify", "Kirim notifikasi", t)}${opt("delay", "Tunggu", t)}</select>
+    <select data-f="type">${opt("command", "Perangkat", t)}${opt("scene", "Jalankan scene", t)}${opt("notify", "Kirim notifikasi", t)}${opt("mode", "Ubah mode rumah", t)}${opt("delay", "Tunggu", t)}</select>
     ${fields}<button type="button" class="tool" data-remove title="Hapus aksi">${svgIcon("close")}</button></div>`;
 }
 
@@ -166,6 +174,7 @@ function collectActions(box) {
     }
     if (type === "scene") return { type, scene_id: f("scene_id") };
     if (type === "notify") return { type, message: f("message"), camera_id: f("camera_id") || null };
+    if (type === "mode") return { type, mode: f("mode_value") };
     return { type, seconds: Number(f("seconds")) };
   }).filter((a) => (a.type !== "command" || a.device_id) && (a.type !== "scene" || a.scene_id));
 }
@@ -176,14 +185,76 @@ function describeAction(a) {
   if (a.type === "scene") return `Scene ${app.scenes.find((s) => s.id === a.scene_id)?.name || "?"}`;
   if (a.type === "notify") return `Notifikasi "${a.message}"${a.camera_id ? " + foto" : ""}`;
   if (a.type === "delay") return `Tunggu ${a.seconds} dtk`;
+  if (a.type === "mode") return `Mode ${HOME_MODES[a.mode]?.[0] || a.mode}`;
   return a.type;
+}
+
+// ---------- Editor kondisi ----------
+function condRowHtml(c = { type: "time_range" }) {
+  const t = c.type;
+  let fields = "";
+  if (t === "time_range") {
+    fields = `<span class="hint">dari</span><input type="time" data-f="from" value="${esc(c.from || "22:00")}" /><span class="hint">sampai</span><input type="time" data-f="to" value="${esc(c.to || "05:00")}" />`;
+  } else if (t === "mode") {
+    fields = `<select data-f="mode">${Object.entries(HOME_MODES).map(([k, [l]]) => opt(k, l, c.mode)).join("")}</select>`;
+  } else if (t === "state") {
+    const devs = [...app.devices.values()].filter((d) => d.kind !== "camera");
+    const d = app.devices.get(c.device_id) || devs[0];
+    const isOnOff = d && d.kind !== "sensor";
+    fields = `<select data-f="device_id">${devs.map((x) => opt(x.id, x.name, d?.id)).join("")}</select>` +
+      (isOnOff ? `<select data-f="onoff">${opt("true", "sedang nyala", String(c.value))}${opt("false", "sedang mati", String(c.value))}</select>`
+        : `<select data-f="op">${OPS.map(([o, l]) => opt(o, l, c.op)).join("")}</select><input type="number" step="any" data-f="value" value="${esc(typeof c.value === "number" ? c.value : 30)}" />`);
+  }
+  return `<div class="action-row cond-row">
+    <select data-f="type">${opt("time_range", "Rentang jam", t)}${opt("mode", "Mode rumah", t)}${opt("state", "Status perangkat", t)}</select>
+    ${fields}<button type="button" class="tool" data-remove title="Hapus kondisi">${svgIcon("close")}</button></div>`;
+}
+function mountConditionEditor(box, conds) {
+  box.innerHTML = `<div class="action-list">${conds.map(condRowHtml).join("")}</div><button type="button" class="btn small" data-add-cond>+ Tambah kondisi</button>`;
+  box.addEventListener("change", (e) => {
+    const row = e.target.closest(".cond-row");
+    if (!row) return;
+    if (e.target.dataset.f === "type") row.outerHTML = condRowHtml({ type: e.target.value });
+    else if (e.target.dataset.f === "device_id") row.outerHTML = condRowHtml({ type: "state", device_id: e.target.value });
+  });
+  box.addEventListener("click", (e) => {
+    if (e.target.closest("[data-remove]")) e.target.closest(".cond-row").remove();
+    if (e.target.closest("[data-add-cond]")) box.querySelector(".action-list").insertAdjacentHTML("beforeend", condRowHtml());
+  });
+}
+function collectConditions(box) {
+  return [...box.querySelectorAll(".cond-row")].map((row) => {
+    const f = (k) => row.querySelector(`[data-f="${k}"]`)?.value;
+    const type = f("type");
+    if (type === "time_range") return { type, from: f("from"), to: f("to") };
+    if (type === "mode") return { type, mode: f("mode") };
+    if (f("onoff") != null) return { type, device_id: f("device_id"), field: "on", op: "==", value: f("onoff") === "true" };
+    return { type, device_id: f("device_id"), field: "value", op: f("op"), value: Number(f("value")) };
+  });
 }
 
 // ---------- Otomasi ----------
 const FIELD_LABEL = { value: "Nilai", on: "Nyala/Mati", level: "Level %" };
 const OPS = [[">", "lebih dari"], [">=", "minimal"], ["<", "kurang dari"], ["<=", "maksimal"], ["==", "sama dengan"], ["!=", "tidak sama dengan"]];
 
+const offTxt = (o) => (!Number(o) ? "" : Number(o) > 0 ? ` +${o} mnt` : ` ${o} mnt`);
+function describeConditions(list) {
+  if (!list?.length) return "";
+  return " · hanya jika " + list.map((c) => {
+    if (c.type === "time_range") return `jam ${c.from}–${c.to}`;
+    if (c.type === "mode") return `mode ${HOME_MODES[c.mode]?.[0] || c.mode}`;
+    if (c.type === "state") {
+      const d = app.devices.get(c.device_id);
+      if (c.field === "on") return `${d?.name || "?"} ${c.value ? "nyala" : "mati"}`;
+      return `${d?.name || "?"} ${OPS.find((o) => o[0] === c.op)?.[1] || c.op} ${c.value}`;
+    }
+    return c.type;
+  }).join(", ");
+}
 function describeTrigger(t) {
+  if (t.type === "sun") return `Saat ${t.event === "sunrise" ? "matahari terbit" : "matahari terbenam"}${offTxt(t.offset)}`;
+  if (t.type === "prayer") return `Saat ${t.prayer === "any" ? "setiap waktu sholat" : "waktu " + PRAYER_NAMES[t.prayer]}${offTxt(t.offset)}`;
+  if (t.type === "mode") return `Saat mode rumah menjadi ${HOME_MODES[t.mode]?.[0] || t.mode}`;
   if (t.type === "time") {
     const days = t.days?.length ? t.days.map((d) => DAY_NAMES[d]).join(", ") : "setiap hari";
     return `Jam ${t.at}, ${days}`;
@@ -199,9 +270,9 @@ async function automationsPage() {
   page().innerHTML = `<div class="page-head"><div><h1>Otomasi</h1><p class="hint">Aturan "jika ... maka ..." yang berjalan otomatis.</p></div>
     <button class="btn primary" id="auto-new">${"+ Otomasi baru"}</button></div>
     <div class="list">${list.map((a) => `<div class="row-card" data-id="${a.id}">
-      <div class="m-state"><div class="m-shape ${a.enabled ? "active" : ""}" style="--rgb:${COLORS.purple}">${svgIcon(a.trigger.type === "time" ? "clockOutline" : "robot")}</div>
+      <div class="m-state"><div class="m-shape ${a.enabled ? "active" : ""}" style="--rgb:${COLORS.purple}">${svgIcon({ time: "clockOutline", sun: a.trigger.event === "sunrise" ? "weatherSunsetUp" : "weatherSunsetDown", prayer: "mosque", mode: "homeAccount" }[a.trigger.type] || "robot")}</div>
         <div class="m-info"><div class="m-primary">${esc(a.name)}</div>
-        <div class="m-secondary wrap">${esc(describeTrigger(a.trigger))} → ${esc(a.actions.map(describeAction).join(", "))}</div>
+        <div class="m-secondary wrap">${esc(describeTrigger(a.trigger))}${esc(describeConditions(a.conditions))} → ${esc(a.actions.map(describeAction).join(", "))}</div>
         <div class="m-secondary">${a.last_run ? "Terakhir jalan " + fmtTime(a.last_run) : "Belum pernah jalan"}</div></div></div>
       <div class="row-actions">
         <button class="tgl ${a.enabled ? "on" : ""}" data-toggle title="Aktif/nonaktif"></button>
@@ -219,14 +290,17 @@ async function automationsPage() {
 }
 
 async function automationDialog(a) {
-  a = a ? structuredClone(a) : { name: "", enabled: true, trigger: { type: "state", field: "value", op: ">", value: 30 }, actions: [] };
+  a = a ? structuredClone(a) : { name: "", enabled: true, trigger: { type: "state", field: "value", op: ">", value: 30 }, conditions: [], actions: [] };
+  a.conditions ||= [];
   const t = a.trigger;
   const devs = [...app.devices.values()].filter((d) => d.kind !== "camera");
   const p = openDialog(`<h2>${a.id ? "Ubah" : "Buat"} otomasi</h2>
     <label>Nama</label><input name="name" required value="${esc(a.name)}" placeholder="misal: Kipas menyala saat panas" />
     <h3>Jika</h3>
-    <select name="ttype">${opt("state", "Status perangkat berubah", t.type)}${opt("time", "Jam tertentu", t.type)}</select>
+    <select name="ttype">${opt("state", "Status perangkat berubah", t.type)}${opt("time", "Jam tertentu", t.type)}${opt("sun", "Matahari terbit / terbenam", t.type)}${opt("prayer", "Waktu sholat", t.type)}${opt("mode", "Mode rumah berubah", t.type)}</select>
     <div id="trig"></div>
+    <h3>Hanya jika (opsional)</h3>
+    <div id="conds"></div>
     <h3>Maka</h3>
     <div id="acts"></div>
     <label class="check"><input type="checkbox" name="enabled" ${a.enabled ? "checked" : ""}/> Aktif</label>
@@ -238,6 +312,12 @@ async function automationDialog(a) {
         const days = fd.getAll("days").map(Number);
         trigger = { type: "time", at: fd.get("at"), days: days.length === 7 ? [] : days };
         if (!trigger.at) throw new Error("isi jamnya");
+      } else if (ttype === "sun") {
+        trigger = { type: "sun", event: fd.get("event"), offset: Number(fd.get("offset")) || 0 };
+      } else if (ttype === "prayer") {
+        trigger = { type: "prayer", prayer: fd.get("prayer"), offset: Number(fd.get("offset")) || 0 };
+      } else if (ttype === "mode") {
+        trigger = { type: "mode", mode: fd.get("tmode") };
       } else {
         const field = fd.get("field");
         let value = fd.get("value");
@@ -245,11 +325,27 @@ async function automationDialog(a) {
         else value = Number(value);
         trigger = { type: "state", device_id: fd.get("device_id"), field, op: field === "on" ? "==" : fd.get("op"), value };
       }
-      const saved = await app.store.saveAutomation({ ...a, name: fd.get("name"), enabled: fd.get("enabled") === "on", trigger, actions: collectActions($("#acts", dform)) });
+      const saved = await app.store.saveAutomation({ ...a, name: fd.get("name"), enabled: fd.get("enabled") === "on", trigger, conditions: collectConditions($("#conds", dform)), actions: collectActions($("#acts", dform)) });
       return saved;
     });
   const renderTrig = () => {
     const type = dform.ttype.value;
+    const tt = todayTimes();
+    const offsetField = `<div><label>Geser (menit, minus = sebelum)</label><input type="number" name="offset" value="${Number(t.offset) || 0}" /></div>`;
+    if (type === "sun") {
+      $("#trig", dform).innerHTML = `<div class="row"><div><label>Kejadian</label><select name="event">${opt("sunset", `Matahari terbenam (hari ini ${SOLAR.hm(tt.sunset)})`, t.event)}${opt("sunrise", `Matahari terbit (hari ini ${SOLAR.hm(tt.sunrise)})`, t.event)}</select></div>${offsetField}</div>`;
+      return;
+    }
+    if (type === "prayer") {
+      const opts = ["fajr", "dhuhr", "asr", "maghrib", "isha"].map((k) => opt(k, `${PRAYER_NAMES[k]} (hari ini ${SOLAR.hm(tt[k])})`, t.prayer || "maghrib")).join("");
+      $("#trig", dform).innerHTML = `<div class="row"><div><label>Waktu sholat</label><select name="prayer">${opts}${opt("any", "Setiap waktu sholat", t.prayer)}</select></div>${offsetField}</div>
+        <p class="note">Lokasi diatur di Pengaturan → Lokasi rumah (sekarang: ${esc(homeLocation().city || "")}).</p>`;
+      return;
+    }
+    if (type === "mode") {
+      $("#trig", dform).innerHTML = `<label>Saat mode menjadi</label><select name="tmode">${Object.entries(HOME_MODES).map(([k, [l]]) => opt(k, l, t.mode)).join("")}</select>`;
+      return;
+    }
     if (type === "time") {
       const days = t.days?.length ? t.days : [0, 1, 2, 3, 4, 5, 6];
       $("#trig", dform).innerHTML = `<div class="row"><div><label>Jam</label><input type="time" name="at" value="${esc(t.at || "18:00")}" /></div></div>
@@ -270,6 +366,7 @@ async function automationDialog(a) {
   dform.ttype.onchange = renderTrig;
   renderTrig();
   mountActionEditor($("#acts", dform), a.actions);
+  mountConditionEditor($("#conds", dform), a.conditions);
   if (await p) automationsPage();
 }
 
@@ -353,8 +450,8 @@ async function energyPage() {
 }
 
 // ---------- Log ----------
-const LOG_KINDS = { "": "Semua", command: "Perintah", state: "Status perangkat", automation: "Otomasi", scene: "Scene", notify: "Notifikasi", auth: "Login", settings: "Pengaturan", device: "Perangkat" };
-const LOG_ICON = { command: ["gestureTap", "blue"], state: ["toggleSwitch", "amber"], automation: ["robot", "purple"], scene: ["palette", "teal"], notify: ["bell", "orange"], auth: ["account", "green"], settings: ["cog", "grey"], device: ["devices", "cyan"] };
+const LOG_KINDS = { "": "Semua", command: "Perintah", state: "Status perangkat", automation: "Otomasi", scene: "Scene", notify: "Notifikasi", auth: "Login", settings: "Pengaturan", device: "Perangkat", mode: "Mode rumah" };
+const LOG_ICON = { command: ["gestureTap", "blue"], state: ["toggleSwitch", "amber"], automation: ["robot", "purple"], scene: ["palette", "teal"], notify: ["bell", "orange"], auth: ["account", "green"], settings: ["cog", "grey"], device: ["devices", "cyan"], mode: ["homeAccount", "green"] };
 function logRowHtml(l) {
   const [icon, color] = LOG_ICON[l.kind] || ["history", "grey"];
   return `<div class="log-row"><div class="m-shape small active" style="--rgb:${COLORS[color]}">${svgIcon(ICONS[icon] ? icon : "history")}</div>
@@ -392,6 +489,14 @@ async function settingsPage() {
       <label>Chat id</label><input name="telegram_chat_id" value="${esc(s.telegram_chat_id || "")}" placeholder="misal 123456789" />
       <div class="footer"><button type="button" class="btn" id="test-notify">Kirim tes</button><button class="btn primary">Simpan</button></div></form>
 
+    <form class="card-static settings" id="set-loc"><h2>${svgIcon("mapMarker")} Lokasi rumah</h2>
+      <p class="hint">Dipakai untuk cuaca, jadwal sholat, dan otomasi matahari terbit/terbenam.</p>
+      <label>Nama kota</label><input name="city" value="${esc(s.location?.city || "")}" placeholder="misal Bandung" />
+      <div class="row2"><div><label>Lintang (latitude)</label><input name="lat" type="number" step="any" required value="${s.location?.lat ?? -6.2088}" /></div>
+        <div><label>Bujur (longitude)</label><input name="lng" type="number" step="any" required value="${s.location?.lng ?? 106.8456}" /></div></div>
+      <p class="hint" id="loc-preview"></p>
+      <div class="footer"><button type="button" class="btn" id="btn-geo">${svgIcon("crosshairsGps")} Pakai lokasi saya</button><button class="btn primary">Simpan</button></div></form>
+
     <form class="card-static settings" id="set-tariff"><h2>${svgIcon("lightningBolt")} Tarif listrik</h2>
       <p class="hint">Dipakai untuk menghitung biaya di halaman Energi. Bawaan: tarif PLN rumah tangga 1.300 VA ke atas.</p>
       <label>Rp per kWh</label><input name="tariff" type="number" step="0.01" value="${s.tariff}" />
@@ -419,6 +524,36 @@ async function settingsPage() {
     try { await app.store.saveSettings(patch); toast("Pengaturan Telegram disimpan"); settingsPage(); } catch (err) { alertMsg(err.message); }
   };
   $("#test-notify").onclick = async () => { try { await app.store.testNotify(); toast("Tes notifikasi dikirim"); } catch (err) { alertMsg(err.message); } };
+  const preview = () => {
+    const f = new FormData($("#set-loc"));
+    const lat = Number(f.get("lat")), lng = Number(f.get("lng"));
+    if (isNaN(lat) || isNaN(lng)) return;
+    const now = new Date();
+    const t = SOLAR.compute(now, lat, lng, -now.getTimezoneOffset() / 60);
+    $("#loc-preview").textContent = `Hari ini: Subuh ${SOLAR.hm(t.fajr)} · Terbit ${SOLAR.hm(t.sunrise)} · Dzuhur ${SOLAR.hm(t.dhuhr)} · Ashar ${SOLAR.hm(t.asr)} · Maghrib ${SOLAR.hm(t.maghrib)} · Isya ${SOLAR.hm(t.isha)}`;
+  };
+  preview();
+  $("#set-loc").oninput = preview;
+  $("#btn-geo").onclick = () => {
+    if (!navigator.geolocation) return alertMsg("Browser tidak mendukung lokasi");
+    navigator.geolocation.getCurrentPosition((pos) => {
+      $("#set-loc").lat.value = pos.coords.latitude.toFixed(4);
+      $("#set-loc").lng.value = pos.coords.longitude.toFixed(4);
+      preview();
+      toast("Lokasi didapat, jangan lupa Simpan");
+    }, (err) => alertMsg("Tidak bisa mengambil lokasi: " + err.message), { timeout: 10000 });
+  };
+  $("#set-loc").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const location = { lat: Number(f.get("lat")), lng: Number(f.get("lng")), city: f.get("city") || "" };
+    try {
+      await app.store.saveSettings({ location });
+      app.settings = { ...(app.settings || {}), location };
+      weatherState.at = 0; weatherState.data = null;
+      toast("Lokasi disimpan");
+    } catch (err) { alertMsg(err.message); }
+  };
   $("#set-tariff").onsubmit = async (e) => {
     e.preventDefault();
     try { await app.store.saveSettings({ tariff: Number(new FormData(e.target).get("tariff")) }); toast("Tarif disimpan"); } catch (err) { alertMsg(err.message); }

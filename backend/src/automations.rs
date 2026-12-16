@@ -3,18 +3,26 @@
 //! Trigger:
 //!   {"type":"state","device_id":"..","field":"value","op":">","value":30}
 //!   {"type":"time","at":"18:00","days":[1,2,3,4,5]}   (0 = Minggu, kosong = setiap hari)
+//!   {"type":"sun","event":"sunset","offset":-15}         (menit sebelum/sesudah)
+//!   {"type":"prayer","prayer":"maghrib","offset":0}      (fajr, dhuhr, asr, maghrib, isha, any)
+//!   {"type":"mode","mode":"away"}                         (saat mode rumah berubah)
+//! Kondisi (semua harus terpenuhi):
+//!   {"type":"time_range","from":"22:00","to":"05:00"}
+//!   {"type":"mode","mode":"away"}
+//!   {"type":"state","device_id":"..","field":"on","op":"==","value":true}
 //! Aksi:
 //!   {"type":"command","device_id":"..","command":{"on":true}}
 //!   {"type":"scene","scene_id":".."}
 //!   {"type":"notify","message":"Suhu {{value}}","camera_id":null}
 //!   {"type":"delay","seconds":10}
+//!   {"type":"mode","mode":"night"}
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chrono::{Datelike, Utc};
+use chrono::{Datelike, Offset, Timelike, Utc};
 use futures::future::BoxFuture;
 use serde_json::Value;
 use tokio::sync::Mutex;
@@ -40,6 +48,18 @@ pub fn start(s: AppState) {
                         tracing::warn!("otomasi error: {e}");
                     }
                 }
+                Ok(Event::ModeChanged { mode }) => {
+                    let list = sqlx::query_as::<_, Automation>(
+                        "SELECT id,name,enabled,trigger,conditions,actions,last_run FROM automations WHERE enabled AND trigger->>'type'='mode' AND trigger->>'mode'=$1",
+                    )
+                    .bind(&mode)
+                    .fetch_all(&s1.db)
+                    .await
+                    .unwrap_or_default();
+                    for a in list {
+                        spawn_run(&s1, a, HashMap::new());
+                    }
+                }
                 Ok(_) => {}
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(_) => break,
@@ -59,12 +79,41 @@ pub fn start(s: AppState) {
             let weekday = now.weekday().num_days_from_sunday() as i64;
             done.retain(|(_, st)| st == &stamp);
             let list = sqlx::query_as::<_, Automation>(
-                "SELECT id,name,enabled,trigger,actions,last_run FROM automations WHERE enabled AND trigger->>'type'='time' AND trigger->>'at'=$1",
+                "SELECT id,name,enabled,trigger,conditions,actions,last_run FROM automations WHERE enabled AND trigger->>'type'='time' AND trigger->>'at'=$1",
             )
             .bind(&hm)
             .fetch_all(&s.db)
             .await
             .unwrap_or_default();
+            // Pemicu matahari dan waktu sholat untuk hari ini.
+            let (lat, lng) = s.location().await;
+            let tz_hours = now.offset().fix().local_minus_utc() as f64 / 3600.0;
+            let times = crate::solar::compute(now.date_naive(), lat, lng, tz_hours);
+            let minute_now = (now.hour() * 60 + now.minute()) as i32;
+            let solar = sqlx::query_as::<_, Automation>(
+                "SELECT id,name,enabled,trigger,conditions,actions,last_run FROM automations WHERE enabled AND trigger->>'type' IN ('sun','prayer')",
+            )
+            .fetch_all(&s.db)
+            .await
+            .unwrap_or_default();
+            for a in solar {
+                let offset = a.trigger.get("offset").and_then(as_num).unwrap_or(0.0) as i32;
+                let names: Vec<&str> = match a.trigger.get("type").and_then(Value::as_str) {
+                    Some("sun") => vec![a.trigger.get("event").and_then(Value::as_str).unwrap_or("sunset")],
+                    _ => match a.trigger.get("prayer").and_then(Value::as_str).unwrap_or("maghrib") {
+                        "any" => vec!["fajr", "dhuhr", "asr", "maghrib", "isha"],
+                        p => vec![p],
+                    },
+                };
+                let hit = names.iter().find(|n| times.get(n).map(|t| t + offset == minute_now).unwrap_or(false));
+                if let Some(name) = hit {
+                    if done.insert((a.id, stamp.clone())) {
+                        let mut ctx = HashMap::new();
+                        ctx.insert("event", event_label(name).to_string());
+                        spawn_run(&s, a, ctx);
+                    }
+                }
+            }
             for a in list {
                 let days: Vec<i64> = a.trigger.get("days").and_then(Value::as_array).map(|d| d.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
                 if !days.is_empty() && !days.contains(&weekday) {
@@ -104,7 +153,7 @@ fn as_num(v: &Value) -> Option<f64> {
 
 async fn on_device(s: &AppState, d: &Device, last: &Mutex<HashMap<Uuid, bool>>) -> Result<()> {
     let list = sqlx::query_as::<_, Automation>(
-        "SELECT id,name,enabled,trigger,actions,last_run FROM automations WHERE enabled AND trigger->>'type'='state' AND trigger->>'device_id'=$1",
+        "SELECT id,name,enabled,trigger,conditions,actions,last_run FROM automations WHERE enabled AND trigger->>'type'='state' AND trigger->>'device_id'=$1",
     )
     .bind(d.id.to_string())
     .fetch_all(&s.db)
@@ -138,9 +187,77 @@ fn value_text(v: &Value, d: &Device) -> String {
     }
 }
 
+fn event_label(name: &str) -> &'static str {
+    match name {
+        "fajr" => "Subuh",
+        "sunrise" => "Matahari terbit",
+        "dhuhr" => "Dzuhur",
+        "asr" => "Ashar",
+        "sunset" => "Matahari terbenam",
+        "maghrib" => "Maghrib",
+        "isha" => "Isya",
+        _ => "",
+    }
+}
+
+fn parse_hm(v: Option<&Value>) -> Option<u32> {
+    let s = v?.as_str()?;
+    let (h, m) = s.split_once(':')?;
+    Some(h.parse::<u32>().ok()? * 60 + m.parse::<u32>().ok()?)
+}
+
+/// Cek kondisi tambahan. Semua kondisi harus terpenuhi.
+async fn conditions_ok(s: &AppState, a: &Automation) -> bool {
+    let Some(list) = a.conditions.as_array() else { return true };
+    for c in list {
+        let ok = match c.get("type").and_then(Value::as_str) {
+            Some("time_range") => {
+                let now = Utc::now().with_timezone(&s.tz());
+                let m = now.hour() * 60 + now.minute();
+                match (parse_hm(c.get("from")), parse_hm(c.get("to"))) {
+                    // Rentang yang melewati tengah malam, misal 22:00 sampai 05:00.
+                    (Some(f), Some(t)) if f > t => m >= f || m < t,
+                    (Some(f), Some(t)) => m >= f && m < t,
+                    _ => true,
+                }
+            }
+            Some("mode") => match c.get("mode").and_then(Value::as_str) {
+                Some(m) => m == s.home_mode().await,
+                None => true,
+            },
+            Some("state") => {
+                let id = c.get("device_id").and_then(Value::as_str).and_then(|v| v.parse::<Uuid>().ok());
+                match id {
+                    Some(id) => match s.get_device(id).await.ok().flatten() {
+                        Some(d) => {
+                            let field = c.get("field").and_then(Value::as_str).unwrap_or("value");
+                            compare(
+                                &d.state.get(field).cloned().unwrap_or(Value::Null),
+                                c.get("op").and_then(Value::as_str).unwrap_or("=="),
+                                &c.get("value").cloned().unwrap_or(Value::Null),
+                            )
+                        }
+                        None => false,
+                    },
+                    None => true,
+                }
+            }
+            _ => true,
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
 fn spawn_run(s: &AppState, a: Automation, ctx: HashMap<&'static str, String>) {
     let s = s.clone();
     tokio::spawn(async move {
+        if !conditions_ok(&s, &a).await {
+            tracing::debug!("otomasi {} dilewati: kondisi tidak terpenuhi", a.name);
+            return;
+        }
         let _ = sqlx::query("UPDATE automations SET last_run=now() WHERE id=$1").bind(a.id).execute(&s.db).await;
         s.log("automation", &format!("Otomasi \"{}\" berjalan", a.name), None, None).await;
         if let Err(e) = run_actions(&s, &a.actions, &ctx, 0).await {
@@ -151,7 +268,7 @@ fn spawn_run(s: &AppState, a: Automation, ctx: HashMap<&'static str, String>) {
 
 /// Jalankan otomasi sekarang (tombol "Uji").
 pub async fn run_now(s: &AppState, id: Uuid, user: &str) -> Result<()> {
-    let a = sqlx::query_as::<_, Automation>("SELECT id,name,enabled,trigger,actions,last_run FROM automations WHERE id=$1")
+    let a = sqlx::query_as::<_, Automation>("SELECT id,name,enabled,trigger,conditions,actions,last_run FROM automations WHERE id=$1")
         .bind(id)
         .fetch_optional(&s.db)
         .await?
@@ -219,6 +336,11 @@ fn run_actions<'a>(s: &'a AppState, actions: &'a Value, ctx: &'a HashMap<&'stati
                     let msg = render(act.get("message").and_then(Value::as_str).unwrap_or("Notifikasi"), ctx);
                     if let Err(e) = notify::send(s, &msg, uuid("camera_id")).await {
                         tracing::warn!("notifikasi gagal: {e}");
+                    }
+                }
+                "mode" => {
+                    if let Some(m) = act.get("mode").and_then(Value::as_str).filter(|m| crate::state::MODES.contains(m)) {
+                        s.set_home_mode(m, None).await?;
                     }
                 }
                 "delay" => {

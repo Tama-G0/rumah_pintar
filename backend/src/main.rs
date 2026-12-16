@@ -3,6 +3,7 @@ mod auth;
 mod automations;
 mod drivers;
 mod notify;
+mod solar;
 mod models;
 mod state;
 

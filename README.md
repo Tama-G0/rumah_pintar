@@ -25,6 +25,11 @@ Aplikasi home automation buatan sendiri: dashboard web **drag and drop**, backen
 - **Notifikasi Telegram**: atur token bot dan chat id di Pengaturan.
 - **Energi**: kWh per hari dan perkiraan biaya (Rp) dari sensor daya (W) atau meter kumulatif (kWh). Tarif bisa diubah.
 - **Log kejadian**: siapa menyalakan apa, otomasi yang berjalan, login, dan lain-lain.
+- **Cuaca dan jadwal sholat**: kartu cuaca (Open-Meteo, tanpa API key) dan jadwal sholat metode Kemenag (Subuh 20°, Isya 18°, Ashar Syafi'i, ihtiyat 2 menit) dengan hitung mundur ke sholat berikutnya. Lokasi rumah diatur di Pengaturan.
+- **Trigger matahari dan sholat**: otomasi saat matahari terbit/terbenam atau waktu sholat, bisa dengan selisih menit (misal 15 menit sebelum Maghrib).
+- **Syarat otomasi**: otomasi hanya jalan jika rentang jam cocok (boleh lewat tengah malam), mode rumah cocok, atau status perangkat lain cocok.
+- **Mode rumah**: Di rumah, Pergi, Tidur, Liburan. Ganti dari kartu dashboard atau menu samping; bisa dipakai sebagai trigger, syarat, dan aksi otomasi.
+- **Firmware ESP32**: contoh siap pakai di folder [`firmware/`](firmware/) untuk relay, DHT22, dan PZEM-004T.
 - **PWA**: bisa dipasang di HP seperti aplikasi (Android: menu Instal aplikasi, iPhone: Tambahkan ke Layar Utama).
 
 ## Struktur
@@ -33,6 +38,7 @@ frontend/   HTML + CSS + JavaScript murni (tanpa build step), icons.js berisi ik
 backend/    Rust (Axum, sqlx, rumqttc)
   migrations/  skema PostgreSQL
   src/drivers/ virtual, mqtt, http  ← tambahkan driver baru di sini
+firmware/   contoh firmware ESP32 (Arduino) untuk MQTT
 docker-compose.yml  PostgreSQL + Mosquitto (MQTT) + aplikasi
 ```
 
@@ -103,7 +109,8 @@ Catatan: di GitHub Pages (https) browser memblokir kamera lokal `http://`, jadi 
 | GET/POST, PUT/DELETE | `/api/scenes`, `/api/scenes/{id}` | scene (`POST .../run` untuk menjalankan) |
 | GET | `/api/energy/{id}?days=30` | kWh dan biaya per hari |
 | GET | `/api/logs?limit=200&kind=` | log kejadian |
-| GET/PUT | `/api/settings` | Telegram dan tarif listrik |
+| GET/PUT | `/api/settings` | Telegram, tarif listrik, lokasi rumah |
+| GET/PUT | `/api/mode` | mode rumah, body `{"mode":"away"}` (home/away/night/vacation) |
 | POST | `/api/auth/setup`, `/api/auth/login`, `/api/auth/logout` | akun dan sesi |
 | GET | `/api/ws` | WebSocket event realtime |
 

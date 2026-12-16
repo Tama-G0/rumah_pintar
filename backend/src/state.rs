@@ -105,8 +105,42 @@ impl AppState {
         Ok(())
     }
 
+    /// Lokasi rumah (lintang, bujur) untuk jadwal matahari dan sholat. Bawaan: Jakarta.
+    pub async fn location(&self) -> (f64, f64) {
+        let v = self.setting("location").await.unwrap_or(Value::Null);
+        let lat = v.get("lat").and_then(Value::as_f64).unwrap_or(-6.2088);
+        let lng = v.get("lng").and_then(Value::as_f64).unwrap_or(106.8456);
+        (lat, lng)
+    }
+
+    pub async fn home_mode(&self) -> String {
+        self.setting_str("home_mode").await.unwrap_or_else(|| "home".into())
+    }
+
+    pub async fn set_home_mode(&self, mode: &str, user: Option<&str>) -> sqlx::Result<()> {
+        if self.home_mode().await == mode {
+            return Ok(());
+        }
+        self.set_setting("home_mode", &Value::String(mode.into())).await?;
+        let _ = self.events.send(Event::ModeChanged { mode: mode.into() });
+        self.log("mode", &format!("Mode rumah: {}", mode_label(mode)), user, None).await;
+        Ok(())
+    }
+
     /// Zona waktu rumah untuk otomasi berbasis jam dan laporan harian.
     pub fn tz(&self) -> chrono_tz::Tz {
         std::env::var("TIMEZONE").ok().and_then(|t| t.parse().ok()).unwrap_or(chrono_tz::Asia::Jakarta)
+    }
+}
+
+pub const MODES: &[&str] = &["home", "away", "night", "vacation"];
+
+pub fn mode_label(m: &str) -> &str {
+    match m {
+        "home" => "Di rumah",
+        "away" => "Pergi",
+        "night" => "Tidur",
+        "vacation" => "Liburan",
+        other => other,
     }
 }

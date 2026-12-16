@@ -44,6 +44,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/energy/{id}", get(energy))
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/notify/test", post(test_notify))
+        .route("/api/mode", get(get_mode).put(put_mode))
         .route("/api/auth/status", get(auth::status))
         .route("/api/auth/setup", post(auth::setup))
         .route("/api/auth/login", post(auth::login))
@@ -324,8 +325,13 @@ struct AutomationInput {
     #[serde(default = "yes")]
     enabled: bool,
     trigger: Value,
+    #[serde(default = "empty_list")]
+    conditions: Value,
     #[serde(default)]
     actions: Value,
+}
+fn empty_list() -> Value {
+    json!([])
 }
 fn yes() -> bool {
     true
@@ -338,7 +344,13 @@ fn check_automation(i: &AutomationInput) -> Result<(), ApiError> {
     match i.trigger.get("type").and_then(Value::as_str) {
         Some("state") if i.trigger.get("device_id").and_then(Value::as_str).is_some() => {}
         Some("time") if i.trigger.get("at").and_then(Value::as_str).map(|t| t.len() == 5).unwrap_or(false) => {}
-        _ => return Err(bad("trigger tidak valid: pilih perangkat atau isi jam (HH:MM)")),
+        Some("sun") if matches!(i.trigger.get("event").and_then(Value::as_str), Some("sunrise" | "sunset")) => {}
+        Some("prayer") if matches!(i.trigger.get("prayer").and_then(Value::as_str), Some("fajr" | "dhuhr" | "asr" | "maghrib" | "isha" | "any")) => {}
+        Some("mode") if i.trigger.get("mode").and_then(Value::as_str).map(|m| crate::state::MODES.contains(&m)).unwrap_or(false) => {}
+        _ => return Err(bad("trigger tidak valid")),
+    }
+    if !i.conditions.is_array() {
+        return Err(bad("kondisi harus berupa daftar"));
     }
     if !i.actions.is_array() || i.actions.as_array().map(|a| a.is_empty()).unwrap_or(true) {
         return Err(bad("tambahkan minimal satu aksi"));
@@ -348,7 +360,7 @@ fn check_automation(i: &AutomationInput) -> Result<(), ApiError> {
 
 async fn list_automations(State(s): State<AppState>) -> ApiResult<Vec<Automation>> {
     Ok(Json(
-        sqlx::query_as::<_, Automation>("SELECT id,name,enabled,trigger,actions,last_run FROM automations ORDER BY created_at")
+        sqlx::query_as::<_, Automation>("SELECT id,name,enabled,trigger,conditions,actions,last_run FROM automations ORDER BY created_at")
             .fetch_all(&s.db)
             .await?,
     ))
@@ -357,13 +369,14 @@ async fn list_automations(State(s): State<AppState>) -> ApiResult<Vec<Automation
 async fn create_automation(State(s): State<AppState>, Json(i): Json<AutomationInput>) -> ApiResult<Automation> {
     check_automation(&i)?;
     let a = sqlx::query_as::<_, Automation>(
-        "INSERT INTO automations (id,name,enabled,trigger,actions) VALUES ($1,$2,$3,$4,$5) RETURNING id,name,enabled,trigger,actions,last_run",
+        "INSERT INTO automations (id,name,enabled,trigger,actions,conditions) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id,name,enabled,trigger,conditions,actions,last_run",
     )
     .bind(Uuid::new_v4())
     .bind(i.name.trim())
     .bind(i.enabled)
     .bind(&i.trigger)
     .bind(&i.actions)
+    .bind(&i.conditions)
     .fetch_one(&s.db)
     .await?;
     Ok(Json(a))
@@ -372,13 +385,14 @@ async fn create_automation(State(s): State<AppState>, Json(i): Json<AutomationIn
 async fn update_automation(State(s): State<AppState>, Path(id): Path<Uuid>, Json(i): Json<AutomationInput>) -> ApiResult<Automation> {
     check_automation(&i)?;
     sqlx::query_as::<_, Automation>(
-        "UPDATE automations SET name=$2, enabled=$3, trigger=$4, actions=$5 WHERE id=$1 RETURNING id,name,enabled,trigger,actions,last_run",
+        "UPDATE automations SET name=$2, enabled=$3, trigger=$4, actions=$5, conditions=$6 WHERE id=$1 RETURNING id,name,enabled,trigger,conditions,actions,last_run",
     )
     .bind(id)
     .bind(i.name.trim())
     .bind(i.enabled)
     .bind(&i.trigger)
     .bind(&i.actions)
+    .bind(&i.conditions)
     .fetch_optional(&s.db)
     .await?
     .map(Json)
@@ -525,6 +539,8 @@ async fn get_settings(State(s): State<AppState>) -> ApiResult<Value> {
         "telegram_token_set": s.setting_str("telegram_token").await.is_some(),
         "tariff": s.setting("tariff").await.and_then(|v| v.as_f64()).unwrap_or(DEFAULT_TARIFF),
         "timezone": s.tz().name(),
+        "location": s.setting("location").await.unwrap_or(json!({ "lat": -6.2088, "lng": 106.8456, "city": "Jakarta" })),
+        "home_mode": s.home_mode().await,
         "auth_enabled": !auth::auth_disabled(),
     })))
 }
@@ -536,6 +552,13 @@ async fn put_settings(State(s): State<AppState>, Extension(u): Extension<Current
     if let Some(c) = body.get("telegram_chat_id").and_then(Value::as_str) {
         s.set_setting("telegram_chat_id", &json!(c.trim())).await?;
     }
+    if let Some(loc) = body.get("location") {
+        let lat = loc.get("lat").and_then(Value::as_f64).filter(|v| (-90.0..=90.0).contains(v));
+        let lng = loc.get("lng").and_then(Value::as_f64).filter(|v| (-180.0..=180.0).contains(v));
+        let (Some(lat), Some(lng)) = (lat, lng) else { return Err(bad("lintang/bujur tidak valid")) };
+        let city = loc.get("city").and_then(Value::as_str).unwrap_or("");
+        s.set_setting("location", &json!({ "lat": lat, "lng": lng, "city": city })).await?;
+    }
     if let Some(t) = body.get("tariff").and_then(Value::as_f64) {
         s.set_setting("tariff", &json!(t)).await?;
     }
@@ -546,4 +569,18 @@ async fn put_settings(State(s): State<AppState>, Extension(u): Extension<Current
 async fn test_notify(State(s): State<AppState>) -> ApiResult<Value> {
     notify::send(&s, "Tes notifikasi dari Rumah Pintar ✅", None).await.map_err(|e| bad(e.to_string()))?;
     Ok(Json(json!({ "ok": true })))
+}
+
+// ---------- Mode rumah ----------
+async fn get_mode(State(s): State<AppState>) -> ApiResult<Value> {
+    Ok(Json(json!({ "mode": s.home_mode().await })))
+}
+
+async fn put_mode(State(s): State<AppState>, Extension(u): Extension<CurrentUser>, Json(body): Json<Value>) -> ApiResult<Value> {
+    let mode = body.get("mode").and_then(Value::as_str).unwrap_or("");
+    if !crate::state::MODES.contains(&mode) {
+        return Err(bad("mode harus home, away, night, atau vacation"));
+    }
+    s.set_home_mode(mode, Some(&u.username)).await?;
+    Ok(Json(json!({ "mode": mode })))
 }

@@ -17,6 +17,9 @@ const TYPE_INFO = {
   chart: { label: "Grafik", kinds: ["sensor", "dimmer"], w: 6, h: 3 },
   camera: { label: "CCTV", kinds: ["camera"], w: 6, h: 4 },
   scene: { label: "Scene", kinds: [], w: 4, h: 1 },
+  mode: { label: "Mode rumah", kinds: [], w: 12, h: 1 },
+  weather: { label: "Cuaca", kinds: [], w: 6, h: 2 },
+  prayer: { label: "Jadwal sholat", kinds: [], w: 6, h: 2 },
   chips: { label: "Chips ringkasan", kinds: [], w: 12, h: 1 },
   label: { label: "Judul", kinds: [], w: 12, h: 1 },
 };
@@ -93,7 +96,7 @@ function packMobile(layout) {
   const out = [];
   let rowY = 0, rowH = 0, col = 0;
   for (const it of items) {
-    const half = it.w <= 6 && !["label", "chips", "chart", "camera", "dimmer"].includes(it.type);
+    const half = it.w <= 6 && !["label", "chips", "chart", "camera", "dimmer", "mode", "weather", "prayer"].includes(it.type);
     if (half) {
       if (col === 6) { out.push({ ...it, x: 6, y: rowY, w: 6 }); rowY += Math.max(rowH, it.h); col = 0; rowH = 0; }
       else { out.push({ ...it, x: 0, y: rowY, w: 6 }); col = 6; rowH = it.h; }
@@ -143,6 +146,9 @@ function renderBody(item) {
     return `<div class="m-title">${esc(item.title || "Judul")}</div>${item.subtitle ? `<div class="m-subtitle">${esc(item.subtitle)}</div>` : ""}`;
   }
   if (item.type === "chips") return renderChips();
+  if (item.type === "mode") return renderModeCard();
+  if (item.type === "weather") return renderWeather(item);
+  if (item.type === "prayer") return renderPrayer(item);
   if (item.type === "scene") {
     const sc = app.scenes.find((x) => x.id === item.sceneId);
     if (!sc) return `<div class="m-state"><div class="m-shape missing">${svgIcon("home")}</div><div class="m-info"><div class="m-primary">Scene tidak ditemukan</div><div class="m-secondary">Klik ubah di mode edit</div></div></div>`;
@@ -284,6 +290,9 @@ grid.addEventListener("click", async (e) => {
   } else if (act === "toggle" && !app.editing) {
     const dev = app.devices.get(item.deviceId);
     if (dev) sendCommand(dev, { on: !dev.state.on });
+  } else if (act === "set-mode" && !app.editing) {
+    try { await app.store.setMode(btn.dataset.mode); app.mode = btn.dataset.mode; refreshType("mode"); toast("Mode rumah: " + HOME_MODES[app.mode][0]); }
+    catch (err) { alertMsg(err.message); }
   } else if (act === "scene" && !app.editing) {
     card.classList.add("running");
     try { await app.store.runScene(item.sceneId); toast(`Scene "${app.scenes.find((x) => x.id === item.sceneId)?.name}" dijalankan`); }
@@ -444,7 +453,13 @@ function alertMsg(msg) { console.warn(msg); toast(msg, "error"); }
 
 async function pickDeviceDialog(type, existing = {}) {
   const info = TYPE_INFO[type];
-  if (type === "chips") return {};
+  if (type === "chips" || type === "mode") return {};
+  if (type === "weather" || type === "prayer") {
+    return openDialog(`<h2>Kartu ${info.label}</h2><label>Judul kartu (opsional)</label><input name="title" value="${esc(existing.title || "")}" placeholder="Pakai judul bawaan" />
+      <p class="note">Lokasi diatur di Pengaturan → Lokasi rumah.</p>
+      <div class="footer"><button class="btn" value="cancel" formnovalidate>Batal</button><button class="btn primary" value="ok">Simpan</button></div>`,
+      (fd) => ({ title: fd.get("title") || undefined }));
+  }
   if (type === "scene") {
     if (!app.scenes.length) { alertMsg("Belum ada scene. Buat dulu di menu Scene."); return null; }
     return openDialog(`<h2>Kartu Scene</h2><label>Scene</label>
@@ -490,7 +505,9 @@ const PRESETS = {
       ? { state_topic: `zigbee2mqtt/${t}`, value_path: "temperature", unit: "°C" }
       : { command_topic: `zigbee2mqtt/${t}/set`, state_topic: `zigbee2mqtt/${t}`, command_template: '{"state":"{{value}}"}', value_path: "state", payload_on: "ON", payload_off: "OFF" } },
   esp32: { label: "ESP32/ESP8266 custom (MQTT)", driver: "mqtt", ask: "Prefix topic, misal: rumah/kamar/lampu",
-    fill: (t) => ({ command_topic: `${t}/set`, state_topic: `${t}/state`, payload_on: "1", payload_off: "0" }) },
+    fill: (t, kind) => kind === "sensor"
+      ? { state_topic: `${t}/state`, value_path: "temperature", unit: "°C" }
+      : { command_topic: `${t}/set`, state_topic: `${t}/state`, payload_on: "1", payload_off: "0" } },
   go2rtc: { label: "CCTV RTSP lewat go2rtc", driver: "stream", ask: "Nama stream di go2rtc.yaml, misal: teras",
     fill: (t) => ({ stream: "go2rtc", url: `http://${location.hostname || "localhost"}:1984`, src: t }) },
   esp32cam: { label: "ESP32-CAM (MJPEG)", driver: "stream", ask: "Alamat IP ESP32-CAM, misal: 192.168.1.30",
@@ -637,6 +654,8 @@ async function loadAll() {
   for (const d of await app.store.listDevices()) app.devices.set(d.id, d);
   app.dashboards = await app.store.listDashboards();
   app.scenes = await app.store.listScenes();
+  app.settings = await app.store.getSettings().catch(() => ({}));
+  app.mode = (await app.store.getMode().catch(() => ({ mode: "home" }))).mode;
   await Promise.all([...app.devices.values()].filter((d) => d.kind === "sensor" || d.kind === "dimmer").map((d) => loadHistory(d.id)));
 }
 
@@ -668,6 +687,8 @@ async function startApp() {
       if (ev.id === app.dashId && app.view === "dash") { app.layout = ev.layout; render(); }
     } else if (ev.type === "dashboards_changed") {
       app.dashboards = await app.store.listDashboards(); renderTabs();
+    } else if (ev.type === "mode_changed") {
+      app.mode = ev.mode; refreshType("mode"); renderDrawer();
     } else if (ev.type === "notification") {
       toast("🔔 " + ev.message, "notify");
     } else if (ev.type === "log") {

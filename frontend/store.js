@@ -6,6 +6,16 @@
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 const nowIso = () => new Date().toISOString();
 const DEFAULT_TARIFF = 1444.7; // Rp/kWh, PLN rumah tangga 1.300 VA ke atas
+const DEFAULT_LOCATION = { lat: -6.2088, lng: 106.8456, city: "Jakarta" };
+const HOME_MODES = { home: ["Di rumah", "homeAccount", "green"], away: ["Pergi", "door", "red"], night: ["Tidur", "weatherNight", "indigo"], vacation: ["Liburan", "airplane", "orange"] };
+const PRAYER_NAMES = { fajr: "Subuh", sunrise: "Terbit", dhuhr: "Dzuhur", asr: "Ashar", maghrib: "Maghrib", isha: "Isya", sunset: "Terbenam" };
+
+function inTimeRange(from, to, date = new Date()) {
+  const p = (t) => { const [h, m] = String(t || "").split(":").map(Number); return h * 60 + m; };
+  const f = p(from), t = p(to), m = date.getHours() * 60 + date.getMinutes();
+  if (isNaN(f) || isNaN(t)) return true;
+  return f > t ? m >= f || m < t : m >= f && m < t;
+}
 
 function initialState(kind, config) {
   if (kind === "switch") return { on: false };
@@ -30,6 +40,17 @@ function seededRandom(str) {
   let h = 2166136261;
   for (const c of str) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); }
   return ((h >>> 0) % 10000) / 10000;
+}
+
+// Kartu bagian atas Beranda: judul, chips, mode rumah, cuaca, dan jadwal sholat.
+function homeTopCards() {
+  return [
+    { id: uid(), type: "label", title: "Selamat datang 👋", subtitle: "Rumah Pintar", x: 0, y: 0, w: 12, h: 1 },
+    { id: uid(), type: "chips", x: 0, y: 1, w: 12, h: 1 },
+    { id: uid(), type: "mode", x: 0, y: 2, w: 12, h: 1 },
+    { id: uid(), type: "weather", x: 0, y: 3, w: 6, h: 2 },
+    { id: uid(), type: "prayer", x: 6, y: 3, w: 6, h: 2 },
+  ];
 }
 
 class DemoStore {
@@ -73,32 +94,31 @@ class DemoStore {
     const all = [lampu, tv, kipas, dimmer, teras];
     const sTidur = { id: uid(), name: "Tidur", icon: "weatherNight", color: "indigo", actions: [
       ...all.filter((d) => d !== kipas).map((d) => ({ type: "command", device_id: d.id, command: { on: false } })),
-      { type: "command", device_id: kipas.id, command: { on: true } }] };
+      { type: "command", device_id: kipas.id, command: { on: true } }, { type: "mode", mode: "night" }] };
     const sPergi = { id: uid(), name: "Pergi", icon: "door", color: "red", actions: [
       ...all.map((d) => ({ type: "command", device_id: d.id, command: { on: false } })),
-      { type: "notify", message: "Mode Pergi aktif, semua perangkat dimatikan" }] };
+      { type: "mode", mode: "away" }, { type: "notify", message: "Mode Pergi aktif, semua perangkat dimatikan" }] };
     const sPulang = { id: uid(), name: "Pulang", icon: "home", color: "green", actions: [
       { type: "command", device_id: lampu.id, command: { on: true } },
-      { type: "command", device_id: dimmer.id, command: { level: 70 } }] };
+      { type: "command", device_id: dimmer.id, command: { level: 70 } }, { type: "mode", mode: "home" }] };
     return {
       devices: [lampu, tv, kipas, dimmer, teras, suhu, lembab, daya, cam],
       camAdded: true,
       dashboards: [
         { id: "default", name: "Beranda", icon: "home", position: 0, layout: [
-          { id: uid(), type: "label", title: "Selamat datang 👋", subtitle: "Rumah Pintar", x: 0, y: 0, w: 12, h: 1 },
-          { id: uid(), type: "chips", x: 0, y: 1, w: 12, h: 1 },
-          { id: uid(), type: "scene", sceneId: sPulang.id, x: 0, y: 2, w: 4, h: 1 },
-          { id: uid(), type: "scene", sceneId: sTidur.id, x: 4, y: 2, w: 4, h: 1 },
-          { id: uid(), type: "scene", sceneId: sPergi.id, x: 8, y: 2, w: 4, h: 1 },
-          { id: uid(), type: "label", title: "Ruang Tamu", x: 0, y: 3, w: 12, h: 1 },
-          { id: uid(), type: "switch", deviceId: lampu.id, x: 0, y: 4, w: 3, h: 1 },
-          { id: uid(), type: "switch", deviceId: tv.id, x: 3, y: 4, w: 3, h: 1 },
-          { id: uid(), type: "sensor", deviceId: suhu.id, x: 0, y: 5, w: 3, h: 1 },
-          { id: uid(), type: "sensor", deviceId: lembab.id, x: 3, y: 5, w: 3, h: 1 },
-          { id: uid(), type: "chart", deviceId: daya.id, x: 6, y: 4, w: 6, h: 3 },
-          { id: uid(), type: "label", title: "Kamar", x: 0, y: 7, w: 12, h: 1 },
-          { id: uid(), type: "dimmer", deviceId: dimmer.id, x: 0, y: 8, w: 6, h: 2 },
-          { id: uid(), type: "switch", deviceId: kipas.id, x: 6, y: 8, w: 3, h: 1 },
+          ...homeTopCards(0),
+          { id: uid(), type: "scene", sceneId: sPulang.id, x: 0, y: 5, w: 4, h: 1 },
+          { id: uid(), type: "scene", sceneId: sTidur.id, x: 4, y: 5, w: 4, h: 1 },
+          { id: uid(), type: "scene", sceneId: sPergi.id, x: 8, y: 5, w: 4, h: 1 },
+          { id: uid(), type: "label", title: "Ruang Tamu", x: 0, y: 6, w: 12, h: 1 },
+          { id: uid(), type: "switch", deviceId: lampu.id, x: 0, y: 7, w: 3, h: 1 },
+          { id: uid(), type: "switch", deviceId: tv.id, x: 3, y: 7, w: 3, h: 1 },
+          { id: uid(), type: "sensor", deviceId: suhu.id, x: 0, y: 8, w: 3, h: 1 },
+          { id: uid(), type: "sensor", deviceId: lembab.id, x: 3, y: 8, w: 3, h: 1 },
+          { id: uid(), type: "chart", deviceId: daya.id, x: 6, y: 7, w: 6, h: 3 },
+          { id: uid(), type: "label", title: "Kamar", x: 0, y: 10, w: 12, h: 1 },
+          { id: uid(), type: "dimmer", deviceId: dimmer.id, x: 0, y: 11, w: 6, h: 2 },
+          { id: uid(), type: "switch", deviceId: kipas.id, x: 6, y: 11, w: 3, h: 1 },
         ] },
         { id: uid(), name: "Keamanan", icon: "cctv", position: 1, layout: [
           { id: uid(), type: "label", title: "Keamanan", subtitle: "CCTV dan lampu luar", x: 0, y: 0, w: 12, h: 1 },
@@ -113,12 +133,20 @@ class DemoStore {
           trigger: { type: "state", device_id: suhu.id, field: "value", op: ">", value: 30 },
           actions: [{ type: "command", device_id: kipas.id, command: { on: true } },
             { type: "notify", message: "Suhu {{value}}, kipas dinyalakan" }] },
-        { id: uid(), name: "Lampu teras jam 18:00", enabled: true, last_run: null,
-          trigger: { type: "time", at: "18:00", days: [] },
+        { id: uid(), name: "Lampu teras saat Maghrib", enabled: true, last_run: null, conditions: [],
+          trigger: { type: "prayer", prayer: "maghrib", offset: 0 },
           actions: [{ type: "command", device_id: teras.id, command: { on: true } }] },
+        { id: uid(), name: "Matikan lampu teras saat matahari terbit", enabled: true, last_run: null, conditions: [],
+          trigger: { type: "sun", event: "sunrise", offset: 15 },
+          actions: [{ type: "command", device_id: teras.id, command: { on: false } }] },
+        { id: uid(), name: "Peringatan lampu menyala saat Pergi", enabled: true, last_run: null,
+          trigger: { type: "state", device_id: lampu.id, field: "on", op: "==", value: true },
+          conditions: [{ type: "mode", mode: "away" }],
+          actions: [{ type: "notify", message: "Lampu Ruang Tamu menyala padahal mode Pergi aktif" }] },
       ],
       logs: [],
-      settings: { tariff: DEFAULT_TARIFF, telegram_chat_id: "", telegram_token: "" },
+      settings: { tariff: DEFAULT_TARIFF, telegram_chat_id: "", telegram_token: "", location: { ...DEFAULT_LOCATION }, home_mode: "home" },
+      v3: true,
     };
   }
 
@@ -140,6 +168,17 @@ class DemoStore {
     d.automations ||= [];
     d.logs ||= [];
     d.settings ||= { tariff: DEFAULT_TARIFF, telegram_chat_id: "", telegram_token: "" };
+    d.settings.location ||= { ...DEFAULT_LOCATION };
+    d.settings.home_mode ||= "home";
+    // Tambahkan kartu mode, cuaca, dan jadwal sholat ke data demo lama.
+    if (!d.v3) {
+      const l = d.dashboards[0].layout;
+      const add = homeTopCards(0).filter((c) => c.type !== "label" && c.type !== "chips");
+      const shift = 3;
+      for (const c of l) if (c.y >= 2) c.y += shift;
+      for (const c of add) l.push(c);
+      d.v3 = true;
+    }
     this.save();
   }
 
@@ -284,6 +323,15 @@ class DemoStore {
     const now = new Date();
     const hm = now.toTimeString().slice(0, 5);
     const stamp = now.toDateString() + hm;
+    const loc = this.data.settings.location || DEFAULT_LOCATION;
+    const times = SOLAR.compute(now, loc.lat, loc.lng, -now.getTimezoneOffset() / 60);
+    const minuteNow = now.getHours() * 60 + now.getMinutes();
+    for (const a of this.data.automations) {
+      if (!a.enabled || !["sun", "prayer"].includes(a.trigger.type)) continue;
+      const names = a.trigger.type === "sun" ? [a.trigger.event || "sunset"] : a.trigger.prayer === "any" ? ["fajr", "dhuhr", "asr", "maghrib", "isha"] : [a.trigger.prayer || "maghrib"];
+      const hit = names.find((n) => times[n] + (Number(a.trigger.offset) || 0) === minuteNow);
+      if (hit && a._stamp !== stamp) { a._stamp = stamp; this.fire(a, { event: PRAYER_NAMES[hit] }); }
+    }
     for (const a of this.data.automations) {
       if (!a.enabled || a.trigger.type !== "time" || a.trigger.at !== hm) continue;
       const days = a.trigger.days || [];
@@ -293,7 +341,19 @@ class DemoStore {
       this.fire(a, {});
     }
   }
+  conditionsOk(a) {
+    return (a.conditions || []).every((c) => {
+      if (c.type === "time_range") return inTimeRange(c.from, c.to);
+      if (c.type === "mode") return this.data.settings.home_mode === c.mode;
+      if (c.type === "state") {
+        const d = this.data.devices.find((x) => x.id === c.device_id);
+        return d ? compareValues(d.state[c.field || "value"], c.op || "==", c.value) : false;
+      }
+      return true;
+    });
+  }
   fire(a, ctx) {
+    if (!this.conditionsOk(a)) return;
     a.last_run = nowIso(); this.save();
     this.log("automation", `Otomasi "${a.name}" berjalan`);
     this.runActions(a.actions, ctx, 0);
@@ -308,6 +368,8 @@ class DemoStore {
         const msg = Object.entries(ctx).reduce((m, [k, v]) => m.replaceAll(`{{${k}}}`, v), act.message || "Notifikasi");
         this.emit({ type: "notification", message: msg });
         this.log("notify", `Notifikasi (demo, tidak dikirim ke Telegram): ${msg}`);
+      } else if (act.type === "mode") {
+        await this.setMode(act.mode, null);
       } else if (act.type === "delay") {
         await new Promise((r) => setTimeout(r, Math.min(3600, Number(act.seconds) || 1) * 1000));
       }
@@ -332,7 +394,7 @@ class DemoStore {
   }
   async getSettings() {
     const s = this.data.settings;
-    return { tariff: s.tariff ?? DEFAULT_TARIFF, telegram_chat_id: s.telegram_chat_id || "", telegram_token_set: !!s.telegram_token, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, auth_enabled: false };
+    return { tariff: s.tariff ?? DEFAULT_TARIFF, telegram_chat_id: s.telegram_chat_id || "", telegram_token_set: !!s.telegram_token, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, auth_enabled: false, location: s.location || DEFAULT_LOCATION, home_mode: s.home_mode || "home" };
   }
   async saveSettings(patch) { Object.assign(this.data.settings, patch); this.save(); this.log("settings", "Pengaturan diubah", "demo"); return this.getSettings(); }
   async testNotify() {
@@ -340,6 +402,17 @@ class DemoStore {
     this.log("notify", "Tes notifikasi (mode demo hanya tampil di layar)");
   }
   async authStatus() { return { enabled: false }; }
+
+  // ----- Mode rumah -----
+  async getMode() { return { mode: this.data.settings.home_mode || "home" }; }
+  async setMode(mode, user = "demo") {
+    if (!HOME_MODES[mode] || this.data.settings.home_mode === mode) return { mode };
+    this.data.settings.home_mode = mode; this.save();
+    this.emit({ type: "mode_changed", mode });
+    this.log("mode", `Mode rumah: ${HOME_MODES[mode][0]}`, user);
+    for (const a of this.data.automations) if (a.enabled && a.trigger.type === "mode" && a.trigger.mode === mode) this.fire(a, {});
+    return { mode };
+  }
 }
 
 class ApiStore {
@@ -404,6 +477,8 @@ class ApiStore {
   getSettings() { return this.req("/api/settings"); }
   saveSettings(patch) { return this.req("/api/settings", { method: "PUT", body: JSON.stringify(patch) }); }
   testNotify() { return this.req("/api/notify/test", { method: "POST" }); }
+  getMode() { return this.req("/api/mode"); }
+  setMode(mode) { return this.req("/api/mode", { method: "PUT", body: JSON.stringify({ mode }) }); }
 }
 
 async function createStore() {

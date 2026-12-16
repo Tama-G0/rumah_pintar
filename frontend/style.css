@@ -282,3 +282,35 @@ body.locked .topbar, body.locked .tabs, body.locked #view-dashboard, body.locked
 .m-cam-error { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; text-align: center; padding: 20px; color: #bbb; font-size: 13px; line-height: 1.4; }
 .m-cam-error svg { width: 32px; height: 32px; color: #888; }
 .editing .card.camera .tools { z-index: 3; }
+
+/* Cuaca */
+.card.weather .body, .card.prayer .body { justify-content: space-between; }
+.wx-days { display: flex; justify-content: space-between; padding: 0 12px 12px; gap: 4px; }
+.wx-day { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 12px; color: var(--muted); }
+.wx-day svg { width: 22px; height: 22px; color: var(--text); }
+.wx-day b { color: var(--text); font-weight: 500; font-size: 13px; }
+.wx-day small { font-size: 11px; }
+
+/* Jadwal sholat */
+.pray-row { display: flex; gap: 4px; padding: 0 12px 12px; }
+.pray { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px; border-radius: 10px; font-size: 11px; color: var(--muted); }
+.pray b { font-size: 14px; font-weight: 500; color: var(--text); }
+.pray.minor b { color: var(--muted); }
+.pray.next { background: rgba(76,175,80,.15); color: rgb(76,175,80); }
+.pray.next b { color: rgb(76,175,80); }
+
+/* Mode rumah */
+.card.mode { background: transparent; border-color: transparent; box-shadow: none; justify-content: center; }
+.editing .card.mode { border-color: var(--line); }
+.mode-row { display: flex; gap: 8px; padding: 6px 2px; overflow-x: auto; scrollbar-width: none; }
+.mode-btn { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 8px; height: 46px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; box-shadow: var(--shadow); white-space: nowrap; }
+.mode-btn svg { width: 22px; height: 22px; color: var(--muted); flex: none; }
+.mode-btn.active { background: rgba(var(--rgb), .18); border-color: rgba(var(--rgb), .5); color: rgb(var(--rgb)); }
+.mode-btn.active svg { color: rgb(var(--rgb)); }
+.drawer-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 0 4px; }
+.mode-btn.small { height: 38px; font-size: 13px; justify-content: flex-start; box-shadow: none; }
+.mode-btn.small svg { width: 18px; height: 18px; }
+.settings .row2 { display: flex; gap: 10px; } .settings .row2 > div { flex: 1; }
+.settings .btn svg, .footer .btn svg { width: 16px; height: 16px; vertical-align: -3px; }
+.cond-row input[type=time] { max-width: 120px; flex: 0 0 auto; }
+@media (max-width: 700px) { .mode-btn span { font-size: 12px; } .mode-btn { padding: 0 6px; gap: 4px; } .pray b { font-size: 12px; } }
